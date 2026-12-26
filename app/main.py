@@ -86,7 +86,13 @@ def help_page():
 def tools():
     return dict(limits=dict(mb=config.MAX_UPLOAD_MB, files=config.MAX_FILES, keep=config.KEEP_MINUTES),
                 tools=[dict(id=t.id, name=t.name, short=t.short or t.name, group=t.group, summary=t.summary, topic=t.topic, accept=t.accept, fields=t.fields, unavailable=t.available())
-                       for t in core.TOOLS.values()])
+                       for t in core.TOOLS.values() if not t.hidden])
+
+
+def is_order(v):
+    """[[ファイル, ページ, 回転], ...] の形か。その番号のページがあるかは、変換のときに確かめる。"""
+    return isinstance(v, list) and len(v) <= config.MAX_EDIT_PAGES and all(
+        isinstance(x, list) and len(x) == 3 and all(type(n) is int and n >= 0 for n in x) and x[2] in (0, 90, 180, 270) for x in v)
 
 
 def read_options(tool, raw):
@@ -102,7 +108,8 @@ def read_options(tool, raw):
     for f in tool.fields:
         v, allowed = given.get(f["name"], f["default"]), [o["value"] for o in f["options"]]
         ok = {"select": lambda: v in allowed, "checks": lambda: isinstance(v, list) and all(x in allowed for x in v),
-              "bool": lambda: isinstance(v, bool), "text": lambda: isinstance(v, str) and len(v) <= 200}[f["type"]]()
+              "bool": lambda: isinstance(v, bool), "text": lambda: isinstance(v, str) and len(v) <= 200,
+              "pages": lambda: is_order(v)}[f["type"]]()
         if not ok:
             raise HTTPException(400, f"「{f['label']}」({f['name']})の指定が正しくありません。")
         out[f["name"]] = v
@@ -202,6 +209,15 @@ def download(request: Request, job_id: str):
         return send(job.files[0], job.files[0].name)
     at = time.strftime("%Y%m%d_%H%M%S", time.localtime(job.finished))     # 変換が終わった日時
     return send(job.dir / "all.zip", f"{job.tool.id}_{len(job.files)}files_{at}.zip")
+
+
+@app.get("/api/jobs/{job_id}/pages/{index}")
+def page(request: Request, job_id: str, index: int):
+    """並べ替えの画面に出す、ページの縮小画像。"""
+    job = get(request, job_id)
+    if not job.tool.hidden or job.state != "done" or not 0 <= index < len(job.files):
+        raise HTTPException(404, "そのページはありません。")
+    return FileResponse(job.files[index], media_type="image/jpeg")
 
 
 @app.get("/api/jobs/{job_id}/files/{index}")

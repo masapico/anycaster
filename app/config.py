@@ -10,4 +10,5 @@ MAX_FILES = int(os.environ.get("ANYCASTER_MAX_FILES", 10000))          # 1回の
 MAX_UNZIP_MB = int(os.environ.get("ANYCASTER_MAX_UNZIP_MB", 1000))     # ZIP展開後の合計
 KEEP_MINUTES = int(os.environ.get("ANYCASTER_KEEP_MINUTES", 30))       # 受け取られない結果を消すまで
 MAX_OCR_PAGES = int(os.environ.get("ANYCASTER_MAX_OCR_PAGES", 300))    # OCR 1回のページ数
+MAX_EDIT_PAGES = int(os.environ.get("ANYCASTER_MAX_EDIT_PAGES", 500))  # 画像を見ながら並べ替えるときのページ数
 MAX_QUEUE = int(os.environ.get("ANYCASTER_MAX_QUEUE", 50))             # 待ち行列の上限

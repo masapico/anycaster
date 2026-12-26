@@ -234,6 +234,41 @@ def test_new(c):
     from pypdf import PdfReader, PdfWriter
     w = PdfWriter(clone_from=PdfReader(io.BytesIO(B))); w.encrypt("x"); e = io.BytesIO(); w.write(e)
     ok(all("パスワード" in run(c, "pdf", [("e.pdf", e.getvalue())], action=a)[0]["error"] for a in ("merge", "text")), "PDF パスワード付きの案内")
+    # ---- PDFの並べ替えとページ番号 ----
+    from pypdf.generic import RectangleObject
+    w = PdfWriter(clone_from=PdfReader(io.BytesIO(mk("T", 1)))); w.pages[0].rotate(90); made = io.BytesIO(); w.write(made); T = made.getvalue()
+    j, o = run(c, "pdf", [("b.pdf", B), ("p.png", pic.getvalue()), ("t.pdf", T)], action="arrange", order=[[2, 0, 90], [0, 1, 270], [1, 0, 0], [0, 0, 0], [0, 0, 180]])
+    d = pypdfium2.PdfDocument(o["並べ替え.pdf"]); ok(pg(o["並べ替え.pdf"]) == ["T1", "B2", "", "B1", "B1"] and [x.get_rotation() for x in d] == [180, 270, 0, 0, 180], "PDF 混ぜて並べ替え、もとの向きに足して回転")
+    j, o = run(c, "pdf", [("z.zip", z.getvalue())], action="arrange", order=[[1, 0, 0], [0, 0, 0]]); ok(pg(o["並べ替え.pdf"]) == ["X1", "Y1"], "PDF ZIPの中も並べ替え")
+    for bad, why in ([], "ページを表示する"), ([[0, 2, 0]], "全2ページ"), ([[1, 0, 0]], "全1件"):
+        j, _ = run(c, "pdf", [("b.pdf", B)], action="arrange", order=bad); ok(why in j["error"], f"PDF 並べ替え {bad} の案内")
+    for bad in ("1", [[0, 0]], [[0, 0, 45]], [[-1, 0, 0]], [[True, 0, 0]], [[0, 0, 0]] * (config.MAX_EDIT_PAGES + 1)):
+        ok("正しくありません" in run(c, "pdf", [("b.pdf", B)], action="arrange", order=bad)[0]["detail"], f"PDF 並びの形の間違い {str(bad)[:20]}")
+    def thumbs(*files):
+        j = c.post("/api/jobs", data=dict(tool="pdfpages"), files=[("files", f) for f in files]).json()
+        while j["state"] in ("waiting", "running"): time.sleep(.05); j = c.get("/api/jobs/" + j["id"]).json()
+        return j
+    j = thumbs(("bad.pdf", b"%PDF-1.4 zzz"), ("b.pdf", B), ("p.png", pic.getvalue())); u = f"/api/jobs/{j['id']}/pages/"
+    ok([x["pages"] for x in j["preview"]["files"]] == [0, 2, 1] and "bad.pdf" in j["warnings"][0], "縮小画像 読めないファイルがあっても番号がずれない")
+    r = c.get(u + "0"); ok(r.headers["content-type"] == "image/jpeg" and Image.open(io.BytesIO(r.content)).size == (240, 320) and [c.get(u + str(i)).status_code for i in (2, 3)] == [200, 404], "縮小画像 大きさと枚数")
+    ok(all(x["id"] != j["id"] for x in c.get("/api/state").json()["mine"]) and all(t["id"] != "pdfpages" for t in c.get("/api/tools").json()["tools"]), "縮小画像 一覧に出さない")
+    ok(TestClient(app).get(u + "0").status_code == 404, "縮小画像 ほかのブラウザからは見えない")
+    ok(c.delete("/api/jobs/" + j["id"]).status_code == 204 and c.get(u + "0").status_code == 404, "縮小画像 消せる")
+    keep, config.MAX_EDIT_PAGES = config.MAX_EDIT_PAGES, 5
+    ok("合計5ページ" in thumbs(("a.pdf", A))["error"], "縮小画像 上限"); config.MAX_EDIT_PAGES = keep
+    w = PdfWriter()
+    for i in range(4): q = w.add_page(PdfReader(io.BytesIO(blank.getvalue())).pages[0]); q.mediabox = RectangleObject((0, 0, 300, 400)); q.cropbox = RectangleObject((20, 30, 280, 380)); q.rotate(i * 90)
+    made = io.BytesIO(); w.write(made)
+    for place in ("bl", "bc", "br", "tl", "tc", "tr"):
+        j, o = run(c, "pdf", [("n.pdf", made.getvalue())], action="number", place=place, style="dash", margin="10"); where = []
+        for q in pypdfium2.PdfDocument(o["n_番号付き.pdf"]):
+            im = q.render(scale=4).to_pil().convert("L"); x0, y0, x1, y1 = [v / 4 for v in im.point(lambda v: 255 * (v < 128)).getbbox()]; W, H = im.width / 4, im.height / 4; m = 720 / 25.4
+            where.append(x1 - x0 > y1 - y0 and abs((H - y1 if place[0] == "b" else y0) - m) < 1.5 and abs({"l": x0 - m, "c": (x0 + x1 - W) / 2, "r": W - x1 - m}[place[1]]) < 1.5)
+        ok(where == [True] * 4, f"PDF 番号の位置 {place}(4つの向きと切り抜き)")
+    j, o = run(c, "pdf", [("a.pdf", mk("A", 3)), ("x.pdf", mk("X", 1))], action="number", style="total", start="５", first="2")
+    ok([t.split() for t in pg(o["a_番号付き.pdf"])] == [["A1"], ["A2", "5", "/", "6"], ["A3", "6", "/", "6"]] and "x.pdf" in j["warnings"][0], "PDF 表紙を飛ばし、最初の番号を変える")
+    j, o = run(c, "pdf", [("b.pdf", B)], action="arrange", order=[[0, 1, 90], [0, 0, 0]], numbers=True); ok([t.split() for t in pg(o["並べ替え.pdf"])] == [["B2", "1"], ["B1", "2"]], "PDF 並べ替えた後の順に番号")
+    ok(all(k in run(c, "pdf", [("b.pdf", B)], action="number", **{n: v})[0]["error"] for n, v, k in (("margin", "x", "距離"), ("margin", "200", "大きすぎ"), ("start", "", "最初の番号"), ("first", "0", "1以上"))), "PDF 番号の指定の間違い")
     # ---- PDFのMarkdown化 ----
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.cidfonts import UnicodeCIDFont

@@ -41,6 +41,7 @@ class Tool:
     accept = ()            # 受け付ける拡張子
     fields = ()            # 画面に出す指定項目
     queue = "light"        # 重い処理は "heavy"(1件ずつ順番に処理)
+    hidden = False         # 画面の部品が裏で使うもの。変換の一覧と「あなたの変換」に出さない
     def available(self):   # 使えないときは理由の文字列を返す
         return None
     def run(self, ctx, files, opts):
@@ -48,8 +49,8 @@ class Tool:
 
 
 def field(name, label, type, default, options=None, help="", when=None, advanced=False, notes=None, topic=""):
-    """type: select / checks(複数選択) / bool / text
-    when: {"ほかの指定の名前": [値, ...]} のときだけ画面に出す。advanced: 「詳しい設定」にたたむ。どちらも画面の出し分けだけに使う。
+    """type: select / checks(複数選択) / bool / text / pages(ページの並び。[[ファイル, ページ, 回転], ...])
+    when: {"ほかの指定の名前": [値, ...]} のときだけ画面に出す。辞書のリストなら、どれかに合えば出す。advanced: 「詳しい設定」にたたむ。どちらも画面の出し分けだけに使う。
     notes: {値: 文} その値を選んだときに出す注意。topic: 「これは何?」で開く説明(static/help.js の TOPICS)。"""
     return dict(name=name, label=label, type=type, default=default,
                 options=[dict(value=v, label=l) for v, l in (options or [])], help=help, when=when, advanced=advanced,
@@ -226,7 +227,7 @@ def _run(job):
         job.files = sorted(p for p in job.outdir.iterdir() if p.is_file())
         if not job.files:
             raise UserError("出力できる内容がありませんでした。" + (" " + job.warnings[0] if job.warnings else ""))
-        if len(job.files) > 1:      # 複数あるときのまとめ取り用
+        if len(job.files) > 1 and not job.tool.hidden:      # 複数あるときのまとめ取り用
             with zipfile.ZipFile(job.dir / "all.zip", "w", zipfile.ZIP_DEFLATED) as z:
                 for f in job.files:
                     z.write(f, f.name)
@@ -258,7 +259,7 @@ def _finish(job, state):
 
 
 def mine(owner):
-    return [j.public() for j in sorted(JOBS.values(), key=lambda j: -j.seq) if j.owner == owner]
+    return [j.public() for j in sorted(JOBS.values(), key=lambda j: -j.seq) if j.owner == owner and not j.tool.hidden]
 
 
 def load_status():

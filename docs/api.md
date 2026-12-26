@@ -108,9 +108,21 @@ EUC-JP は指定できません(400 になります)。EUC-JP のファイルは
 
 | 指定 | 内容 | 値(太字が既定) |
 |---|---|---|
-| `action` | すること | **`merge`**、`split`、`extract`、`rotate`、`image`、`frompic`、`text` |
+| `action` | すること | **`merge`**、`arrange`、`number`、`split`、`extract`、`rotate`、`image`、`frompic`、`text` |
+| `order` | ページの並び(action が arrange のとき) | 配列。`[[ファイル, ページ, 回転], ...]` |
+| `numbers` | ページ番号を入れる(action が arrange のとき) | `true`、**`false`** |
+| `place` | 番号の位置 | `bl`(下の左)、**`bc`**(下の中央)、`br`(下の右)、`tl`、`tc`、`tr`(上) |
+| `margin` | 端からの距離(mm) | 文字列(**10**) |
+| `style` | 番号の書き方 | **`plain`**(1)、`dash`(- 1 -)、`total`(1 / 10) |
+| `fontsize` | 番号の大きさ(ポイント) | `8`、**`10`**、`14` |
+| `start` | 最初の番号 | 文字列(**1**) |
+| `first` | 何ページ目から入れるか | 文字列(**1**) |
 | `every` | 何ページごとに分けるか(action が split のとき) | 文字列(**1**) |
 | `pages` | ページ(action が extract / rotate / image のとき) | 文字列(**空欄**) |
 | `angle` | 回転(action が rotate のとき) | **`90`**、`180`、`270` |
 | `format` | 画像の形式(action が image のとき) | **`png`**、`jpg` |
 | `dpi` | 画像の精細さ(action が image のとき) | `96`、**`150`**、`300` |
+
+`place` から `first` までは、action が number のときと、arrange で `numbers` が true のときに使います。
+
+`order` のファイルとページは **0 から**数え、回転は `0`、`90`(右)、`180`、`270`(左)です。書いたページだけが、書いた順に1つのPDFになります。たとえば `[[1, 0, 90], [0, 2, 0]]` は、2件目の1ページ目を右に回したものと、1件目の3ページ目です。ZIPの中身も、名前の順に1件ずつ数えます。

@@ -58,15 +58,17 @@ def _rgb(im):
     return im.convert("RGB")
 
 
-def pages(path, dpi):
-    """(ページ数, RGBのPIL画像を順に返す関数)。PDFと画像のどちらも読める。関数には0から数えたページの並びを渡せる。"""
+def pages(path, dpi, side=None):
+    """(ページ数, RGBのPIL画像を順に返す関数)。PDFと画像のどちらも読める。関数には0から数えたページの並びを渡せる。
+    side: PDFのとき、dpiの代わりに長辺のピクセル数で大きさを決める。"""
     from PIL import Image, ImageOps, ImageSequence
     Image.MAX_IMAGE_PIXELS = 120_000_000
     if path.suffix.lower() == ".pdf":
         n, call = _each(path)
 
         def draw(page):
-            scale = min(dpi / 72, (60_000_000 / max(page.get_width() * page.get_height(), 1)) ** .5)
+            w, h = page.get_width(), page.get_height()
+            scale = min(side / max(w, h, 1) if side else dpi / 72, (60_000_000 / max(w * h, 1)) ** .5)
             bitmap = page.render(scale=scale)
             try:
                 return bitmap.to_pil().convert("RGB").copy()

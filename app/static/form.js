@@ -1,6 +1,7 @@
 // 頼む側: ファイル → 変換 → 設定 → 送信
 import { $, bar, btn, el, size, svg, upload } from "./api.js";
 import { about } from "./help.js";
+import * as pages from "./pages.js";
 
 const CHEV = '<svg class="dads-select__chevron" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17L3 8L4 7L12 15L20 7L21 8L12 17Z" fill="currentcolor"/></svg>';
 const DISC = '<svg class="dads-disclosure__icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentcolor"/><circle class="dads-disclosure__icon-circle" cx="12" cy="12" r="8" fill="currentcolor"/><path class="dads-disclosure__icon-triangle" d="M17 10H7L12 15L17 10Z" fill="Canvas"/></svg>';
@@ -32,9 +33,11 @@ function restore(t) {
   return v;
 }
 function remember(t) {
-  try { localStorage.setItem(storeKey(t), JSON.stringify(Object.fromEntries(t.fields.filter(f => f.type !== "text").map(f => [f.name, vals[t.id][f.name]])))); } catch { /* 保存できなくても使える */ }
+  try { localStorage.setItem(storeKey(t), JSON.stringify(Object.fromEntries(t.fields.filter(f => !["text", "pages"].includes(f.type)).map(f => [f.name, vals[t.id][f.name]])))); } catch { /* 保存できなくても使える */ }
 }
-const visible = (f, v) => !f.when || Object.entries(f.when).every(([k, want]) => [v[k]].flat().some(x => want.includes(x)));
+const visible = (f, v) => !f.when || [f.when].flat().some(w => Object.entries(w).every(([k, want]) => [v[k]].flat().some(x => want.includes(x))));
+const pageField = t => t?.fields.find(f => f.type === "pages");
+const usedFiles = t => picked.filter(f => fits(t, f));
 
 /* ---- 1. ファイル ---- */
 function add(list, note = "") {
@@ -134,6 +137,7 @@ function input(f, v, changed) {
       el("legend", { className: "dads-form-control-label__legend" }, el("span", { className: "dads-form-control-label__label" }, f.label)), note,
       el("div", { className: "dads-form-control-label__field checks" }, ...boxes), about(f.topic));
   }
+  if (f.type === "pages") return pages.editor(v, () => renderGo());
   let c, caution = null;
   if (f.type === "select") {
     const warn = () => { caution.textContent = f.notes[v[f.name]] || ""; caution.hidden = !caution.textContent; };
@@ -156,7 +160,7 @@ function renderOpts(force) {
   if (!cur) return;
   const t = cur, v = vals[t.id], rows = [];
   const show = () => { rows.forEach(([f, e]) => { e.hidden = !visible(f, v); }); if (more) more.hidden = rows.every(([f, e]) => !f.advanced || e.hidden); };
-  const changed = () => { remember(t); show(); };
+  const changed = () => { remember(t); show(); if (pageField(t)) renderGo(); };
   const make = f => { const e = input(f, v, changed); rows.push([f, e]); return e; };
   const plain = t.fields.filter(f => !f.advanced).map(make), deep = t.fields.filter(f => f.advanced).map(make);
   const more = deep.length ? el("details", { className: "dads-disclosure" }, el("summary", { className: "dads-disclosure__summary" }, svg(DISC), "詳しい設定"), el("div", { className: "fields" }, ...deep)) : null;
@@ -164,6 +168,7 @@ function renderOpts(force) {
   $("#opts").replaceChildren(el("div", { className: "opts__top" }, el("h3", { className: "dads-u-std-18B-160" }, t.name),
     btn("初期値に戻す", "text", "xs", () => {
       vals[t.id] = defaults(t);
+      if (pageField(t)) pages.reset(vals[t.id]);
       try { localStorage.removeItem(storeKey(t)); } catch { /* 保存していないだけ */ }
       renderOpts(true);
       $("#opts button").focus();
@@ -191,6 +196,7 @@ export function again(id) {
   picked = [...s.files];
   cur = s.tool;
   vals[cur.id] = structuredClone(s.opts);
+  if (pageField(cur)) pages.resume(vals[cur.id], usedFiles(cur));
   drawnFor = null;
   render();
   show("#h_opts");
@@ -231,7 +237,8 @@ function renderGo(msg = "") {
   }
   const total = picked.reduce((a, f) => a + f.size, 0);
   const over = total > limits.mb * 1048576 ? `合計${size(total)}あります。1回に出せるのは${limits.mb}MBまでです。` : picked.length > limits.files ? `${picked.length}件あります。1回に出せるのは${limits.files}件までです。` : "";
-  const need = !picked.length ? "ファイルを指定すると変換できます。" : !cur ? "変換を選んでください。" : "";
+  const order = pageField(cur);
+  const need = !picked.length ? "ファイルを指定すると変換できます。" : !cur ? "変換を選んでください。" : order && visible(order, vals[cur.id]) ? pages.need(vals[cur.id]) : "";
   $("#go").replaceChildren(btn("変換する", "solid-fill", "lg", send, { disabled: !!need || !!over }), ...(need && !msg ? [el("p", { className: "note" }, need)] : []),
     ...(over || msg ? [el("p", { className: "err", role: "alert" }, over || msg)] : []));
 }
@@ -258,7 +265,7 @@ async function post(t, opts, files) {
 }
 
 async function send() {
-  const files = picked.filter(f => fits(cur, f)), { job, msg } = await post(cur, structuredClone(vals[cur.id]), files);
+  const files = usedFiles(cur), { job, msg } = await post(cur, structuredClone(vals[cur.id]), files);
   if (job) picked = picked.filter(f => !files.includes(f));
   if (picked.length && !count(cur)) choose(null);
   render("", msg);
@@ -268,6 +275,7 @@ async function send() {
 function render(fileMsg = "", sendMsg = "", note = "") {
   renderFiles(fileMsg);
   renderTools(note);
+  if (pageField(cur)) pages.sync(usedFiles(cur));
   renderOpts();
   renderGo(sendMsg);
 }
