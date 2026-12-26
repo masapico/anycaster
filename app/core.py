@@ -10,6 +10,7 @@ import threading
 import time
 import unicodedata
 import zipfile
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -36,6 +37,7 @@ def register(tool):
 class Tool:
     id = name = short = summary = ""    # short は一覧に出す短い名前
     group = "その他"       # 一覧での分類
+    topic = ""             # 画面の「これは何?」で開く説明(static/help.js の TOPICS)
     accept = ()            # 受け付ける拡張子
     fields = ()            # 画面に出す指定項目
     queue = "light"        # 重い処理は "heavy"(1件ずつ順番に処理)
@@ -45,11 +47,13 @@ class Tool:
         raise NotImplementedError
 
 
-def field(name, label, type, default, options=None, help="", when=None, advanced=False):
+def field(name, label, type, default, options=None, help="", when=None, advanced=False, notes=None, topic=""):
     """type: select / checks(複数選択) / bool / text
-    when: {"ほかの指定の名前": [値, ...]} のときだけ画面に出す。advanced: 「詳しい設定」にたたむ。どちらも画面の出し分けだけに使う。"""
+    when: {"ほかの指定の名前": [値, ...]} のときだけ画面に出す。advanced: 「詳しい設定」にたたむ。どちらも画面の出し分けだけに使う。
+    notes: {値: 文} その値を選んだときに出す注意。topic: 「これは何?」で開く説明(static/help.js の TOPICS)。"""
     return dict(name=name, label=label, type=type, default=default,
-                options=[dict(value=v, label=l) for v, l in (options or [])], help=help, when=when, advanced=advanced)
+                options=[dict(value=v, label=l) for v, l in (options or [])], help=help, when=when, advanced=advanced,
+                notes=notes or {}, topic=topic)
 
 
 def safe_name(name, fallback="file"):
@@ -105,6 +109,8 @@ class Job:
         self.done = self.total = 0
         self.label = ""
         self.warnings, self.error = [], None
+        self.lost = None                        # 変換先の文字コードにない文字。lose() で足す
+        self.shown = None                       # プレビューを、結果と同じ「失われた後」の文字にする関数
         self.preview = None
         self.summary = ""
         self.files = []
@@ -123,6 +129,16 @@ class Job:
         elif len(self.warnings) == 200:
             self.warnings.append("注意が200件を超えたため、以降は省略しました。")
 
+    def lose(self, encoding, items):
+        """失われた文字を記録する。一覧は種類ごとに50件まで、count は全部の数。"""
+        self.lost = self.lost or dict(encoding=encoding, count=0, items=[])
+        self.lost["count"] += len(items)
+        seen = Counter(x["kind"] for x in self.lost["items"])
+        for x in items:
+            if seen[x["kind"]] < 50:
+                seen[x["kind"]] += 1
+                self.lost["items"].append(x)
+
     def progress(self, done, total, label=""):
         if self.cancel.is_set():
             raise Cancelled()
@@ -135,7 +151,7 @@ class Job:
                         and j.tool.queue == self.tool.queue and j.seq < self.seq)
         return dict(id=self.id, tool=self.tool.id, tool_name=self.tool.name, title=self.title,
                     state=self.state, ahead=ahead, done=self.done, total=self.total, label=self.label,
-                    warnings=self.warnings, error=self.error, preview=self.preview, summary=self.summary,
+                    warnings=self.warnings, error=self.error, lost=self.lost, preview=self.preview, summary=self.summary,
                     files=[dict(name=f.name, size=f.stat().st_size) for f in self.files if f.exists()],
                     finished=self.finished,
                     expires=(self.finished + config.KEEP_MINUTES * 60) if self.finished else None)
@@ -204,6 +220,9 @@ def _run(job):
         files = expand_inputs(job)
         job.input_count = len(files)
         job.tool.run(job, files, job.opts)
+        if job.shown and job.preview:
+            p, f = job.preview, job.shown
+            job.preview = {**p, "text": f(p["text"])} if p["kind"] == "text" else {**p, "header": [f(v) for v in p["header"]], "rows": [[f(v) for v in r] for r in p["rows"]]}
         job.files = sorted(p for p in job.outdir.iterdir() if p.is_file())
         if not job.files:
             raise UserError("出力できる内容がありませんでした。" + (" " + job.warnings[0] if job.warnings else ""))
@@ -251,7 +270,7 @@ def load_status():
 
 def received(job):
     """受け取り済みの結果を、ファイルもプレビューも消す。"""
-    job.files, job.preview, job.warnings, job.state = [], None, [], "received"
+    job.files, job.preview, job.lost, job.warnings, job.state = [], None, None, [], "received"
     shutil.rmtree(job.dir, ignore_errors=True)
 
 

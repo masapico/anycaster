@@ -1,7 +1,7 @@
 /* AnyCaster の配置。部品の見た目は dads.css に任せる */
 :root{--font-family-sans:"Noto Sans JP","BIZ UDPGothic","Hiragino Sans","Yu Gothic UI",Meiryo,"Noto Sans CJK JP",sans-serif}
 *{box-sizing:border-box}
-body{margin:0;background:var(--color-neutral-white);color:var(--color-neutral-solid-gray-800);font-size:1rem;line-height:1.7;letter-spacing:.02em}
+body{margin:0;background:var(--color-neutral-white);color:var(--color-neutral-solid-gray-800);font-size:.9rem;line-height:1.7;letter-spacing:.02em}
 h1,h2,h3{margin:0;color:var(--color-neutral-solid-gray-900)}
 .head{border-bottom:1px solid var(--color-neutral-solid-gray-420)}
 .head__in,.wrap,footer{max-width:80rem;margin:auto;padding:0 2rem}
@@ -32,7 +32,7 @@ main .dads-disclosure .group{margin-top:.75rem}
 .note{color:var(--color-neutral-solid-gray-600)}
 .fields{display:grid;gap:1.5rem;margin:1.5rem 0}.opts__top{display:flex;justify-content:space-between;align-items:center;gap:1rem}
 .checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:0 1rem}
-.dads-select__control,.dads-select__select,.dads-input-text__input{width:100%;max-width:28rem}
+.dads-select__control,.dads-select__select,.dads-input-text__input{width:100%;max-width:32rem}
 .dads-checkbox__label,.dads-button,summary{cursor:pointer}.dads-button:disabled{cursor:default}
 .bool .dads-form-control-label__support-text{margin-left:1.75rem}
 .pickers{display:flex;gap:.75rem;flex-wrap:wrap}.dads-file-upload__drop-area .dads-button{margin:0}
@@ -56,13 +56,26 @@ main .dads-disclosure .group{margin-top:.75rem}
 .pv{overflow:auto;max-height:15rem;margin:.75rem 0;border:1px solid var(--color-neutral-solid-gray-420)}
 .pv .dads-table{--_padding:.25rem .625rem;font-size:.875rem;line-height:1.5;white-space:pre}
 .pv pre{margin:0;padding:.625rem .75rem;white-space:pre-wrap;font:inherit;font-size:.875rem;line-height:1.7}
-.follow{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.75rem}
+.chain{margin:1rem 0 .5rem;padding:.75rem 1rem;border-radius:.5rem;background:var(--color-key-50)}.chain h4{margin:0 0 .5rem;font-size:1rem;color:var(--color-neutral-solid-gray-900)}
+.chain .dads-button{width:100%}.chain .note{margin:.5rem 0 0;font-size:.875rem}
+.carried{margin:0 0 1rem;padding:.75rem 1rem;border-radius:.5rem;background:var(--color-key-50);overflow-wrap:anywhere}
+.lost .pv{max-height:12rem;background:var(--color-neutral-white)}.lost .dads-table{white-space:normal;overflow-wrap:anywhere}.lost th{white-space:nowrap}.lost small{display:block;color:var(--color-neutral-solid-gray-600)}
+/* 用語の説明 */
+.dads-form-control-label>.caution{grid-row:4}.dads-form-control-label>.about{grid-row:5}.about{margin-top:.5rem;font-size:.875rem}.about summary{width:fit-content;color:var(--color-key-900);text-decoration:underline;text-underline-offset:.2em}.about p{margin:.5rem 0 0;max-width:40rem}
+.caution{margin:.5rem 0 0;padding:.5rem .75rem;max-width:40rem;font-size:.875rem;border-left:.25rem solid var(--color-primitive-yellow-900);background:var(--color-neutral-solid-gray-50)}
+.about summary:focus-visible,.guide a:focus-visible,.tohelp:focus-visible{outline:4px solid var(--color-neutral-black);outline-offset:2px;background:var(--color-primitive-yellow-300)}
+a{color:var(--color-key-900)}.tools{display:flex;align-items:center;gap:.5rem 1.5rem;flex-wrap:wrap}
+/* ヘルプ */
+.guide{max-width:52rem;margin:auto;padding:1.5rem 2rem 3rem}.guide section{margin-top:3rem;scroll-margin-top:7rem}.guide h2{font-size:1.5rem;line-height:1.5;padding-bottom:.375rem;border-bottom:2px solid var(--color-key-900)}
+.guide h3{margin-top:1.5rem;font-size:1.125rem}.guide section{overflow-wrap:anywhere}.guide .scroll{overflow-x:auto}.guide table{width:100%;border-collapse:collapse;margin:1rem 0;overflow-wrap:normal}
+.guide th,.guide td{padding:.5rem .75rem;border:1px solid var(--color-neutral-solid-gray-420);text-align:left;vertical-align:top}.guide thead th{background:var(--color-neutral-solid-gray-50)}
+.guide pre{margin:0;font-size:.875rem;white-space:pre-wrap}.guide li{margin:.25rem 0}
 .files{list-style:none;margin:.5rem 0 0;padding:0;max-height:14rem;overflow:auto}
 .files .dads-button{min-width:0;height:auto;padding-left:0;text-align:left;line-height:1.5;overflow-wrap:anywhere;justify-content:start}
 .slip .dads-disclosure{margin-top:.75rem}
-footer{border-top:1px solid var(--color-neutral-solid-gray-420);padding-top:1rem;padding-bottom:2rem;color:var(--color-neutral-solid-gray-600)}footer p{margin:.25rem 0}
+footer{border-top:1px solid var(--color-neutral-solid-gray-420);padding-top:.75rem;padding-bottom:1rem;font-size:.8125rem;line-height:1.6;color:var(--color-neutral-solid-gray-600)}footer p{margin:0}
 @media(max-width:67rem){.wrap{grid-template-columns:minmax(0,1fr)}aside{margin-top:2.5rem}}
-@media(max-width:40rem){.head__in,.wrap,footer{padding-left:1rem;padding-right:1rem}.cards{grid-template-columns:minmax(0,1fr)}.dads-file-upload__drop-area{padding:1.25rem}}
+@media(max-width:40rem){.head__in,.wrap,.guide,footer{padding-left:1rem;padding-right:1rem}.cards{grid-template-columns:minmax(0,1fr)}.dads-file-upload__drop-area{padding:1.25rem}}
 /* 送信ボタンの位置まで下がっても、混み具合と自分の変換が見えるようにする */
 @media(min-width:67.01rem){.head{position:sticky;top:0;z-index:5;background:var(--color-neutral-white)}aside{position:sticky;top:6.5rem;max-height:calc(100vh - 8rem);overflow:auto;padding-right:.5rem}.wrap{grid-template-columns:minmax(0,1fr) 25.5rem}}
 /* 暗い画面。色の名前はそのまま、明るさの順だけを入れ替える */

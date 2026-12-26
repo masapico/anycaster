@@ -5,7 +5,7 @@ from collections import Counter
 from lxml import etree
 
 from ..core import Tool, UserError, field, register
-from ..textio import ENCODINGS, detect, preview, warn_formula, write_csv, write_xlsx
+from ..textio import ENCODINGS, NOTES, detect, preview, warn_formula, write_csv, write_xlsx
 
 _DECL = re.compile(r"^\s*<\?xml[^>]*\?>")
 _ENC = re.compile(rb"""^\s*<\?xml[^>]*encoding\s*=\s*["']([A-Za-z0-9._\-]+)["']""")
@@ -67,13 +67,13 @@ class XmlTable(Tool):
     summary = "たくさんのXMLを読み、1つのExcelかCSVに整理します。くり返しの明細は1件ずつの行になります。"
     accept = (".xml",)
     fields = (
-        field("format", "受け取る形式", "select", "xlsx", [("xlsx", "Excel"), ("csv", "CSV"), ("both", "両方")]),
+        field("format", "受け取る形式", "select", "xlsx", [("xlsx", "Excel"), ("csv", "CSV"), ("both", "両方")], topic="data"),
         field("record", "1行にする要素の名前", "text", "", help="空欄なら自動で決めます。例: 明細。「*」と入れると1ファイルを1行にします。"),
         field("parents", "親の項目(伝票番号など)を各行につける", "bool", True),
         field("repeat", "行の中でくり返す項目", "select", "columns", [("columns", "列を分ける(電話[1]、電話[2])"), ("join", "1つのセルにまとめる")], advanced=True),
         field("source", "元のファイル名の列をつける", "bool", True, advanced=True),
         field("numbers", "数字を数値にする(Excelのみ)", "bool", False, help="オフなら見たままの文字で入れます。オンでも先頭が0の番号は文字のままです。", when={"format": ["xlsx", "both"]}),
-        field("encoding", "CSVの文字コード", "select", "utf-8-sig", ENCODINGS[:3], when={"format": ["csv", "both"]}),
+        field("encoding", "CSVの文字コード", "select", "utf-8-sig", ENCODINGS[:3], when={"format": ["csv", "both"]}, notes=NOTES, topic="encoding"),
     )
 
     def run(self, job, files, opts):

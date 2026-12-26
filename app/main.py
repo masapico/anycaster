@@ -77,10 +77,15 @@ def index():
     return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
 
+@app.get("/help")
+def help_page():
+    return FileResponse(STATIC / "help.html", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/api/tools")
 def tools():
     return dict(limits=dict(mb=config.MAX_UPLOAD_MB, files=config.MAX_FILES, keep=config.KEEP_MINUTES),
-                tools=[dict(id=t.id, name=t.name, short=t.short or t.name, group=t.group, summary=t.summary, accept=t.accept, fields=t.fields, unavailable=t.available())
+                tools=[dict(id=t.id, name=t.name, short=t.short or t.name, group=t.group, summary=t.summary, topic=t.topic, accept=t.accept, fields=t.fields, unavailable=t.available())
                        for t in core.TOOLS.values()])
 
 

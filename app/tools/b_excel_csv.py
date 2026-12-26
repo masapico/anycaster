@@ -7,7 +7,7 @@ import zipfile
 from statistics import median
 
 from ..core import Tool, UserError, field, log_error, register
-from ..textio import ENCODINGS, preview, warn_formula, write_csv
+from ..textio import ENCODINGS, NOTES, preview, warn_formula, write_csv
 
 
 def show(v, fmt=""):
@@ -219,7 +219,7 @@ class ExcelCsv(Tool):
     summary = "結合セル、2段の見出し、表の上のタイトル、空の行や列を整理し、1行1件のCSVにします。"
     accept = (".xlsx", ".xlsm", ".xls")
     fields = (
-        field("encoding", "CSVの文字コード", "select", "utf-8-sig", ENCODINGS[:3]),
+        field("encoding", "CSVの文字コード", "select", "utf-8-sig", ENCODINGS[:3], notes=NOTES, topic="encoding"),
         field("header", "見出しの行", "text", "", help="空欄なら自動で探します。違っていたら「3」や、2段なら「3-4」のように行番号を入れてください。「0」は見出しなしです。"),
         field("fill", "結合セルの値を、結合していた全部のセルに入れる", "bool", True, advanced=True),
         field("blank", "空の行と列を取り除く", "bool", True, advanced=True),

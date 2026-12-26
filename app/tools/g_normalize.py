@@ -5,7 +5,7 @@ import unicodedata
 from collections import Counter
 
 from ..core import Tool, UserError, field, register
-from ..textio import ENCODINGS, LABEL, describe_lost, detect, encode_text, preview, read_csv, write_csv
+from ..textio import ENCODINGS, LABEL, NOTES, detect, encode_file, preview, read_csv, write_csv
 
 D = dt.date
 ERAS = [("令和", "R", D(2019, 5, 1), D.max), ("平成", "H", D(1989, 1, 8), D(2019, 4, 30)), ("昭和", "S", D(1926, 12, 25), D(1989, 1, 7)),
@@ -122,7 +122,7 @@ class Normalize(Tool):
         field("space", "前後の空白と、続いた空白を取り除く", "bool", True, help="テキスト(.txt)では行の終わりの空白だけを取り、字下げは残します。"),
         field("dup", "まったく同じ行を1つにする", "bool", False, help="そろえたあとの内容で比べ、最初の1行を残します。"),
         field("header", "最初の行は見出しなので変えない", "bool", True, advanced=True, help="CSVとTSVだけに使います。"),
-        field("encoding", "文字コード", "select", "keep", [("keep", "変えない")] + ENCODINGS, advanced=True),
+        field("encoding", "文字コード", "select", "keep", [("keep", "変えない")] + ENCODINGS, advanced=True, notes=NOTES, topic="encoding"),
     )
 
     def run(self, job, files, opts):
@@ -202,10 +202,5 @@ class Normalize(Tool):
             body = "\n".join(lines)
             job.preview = dict(kind="text", text=body[:600], more=len(body) > 600)
         codec = self.codec(job, f, src, sure, opts)
-        out, swapped, lost = encode_text(newline.join(lines), codec)
-        if swapped:
-            job.warn(f"{f.name}: 「～」「－」など、見た目が同じ別の文字に{swapped}か所置き換えました。")
-        if lost:
-            job.warn(f"{f.name}: {LABEL[codec]}にない文字を〓に置き換えました: {describe_lost(lost)}")
-        job.out(f.name).write_bytes(out)
+        job.out(f.name).write_bytes(encode_file(job, f.name, newline.join(lines), codec))
         return cut

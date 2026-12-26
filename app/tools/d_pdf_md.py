@@ -585,7 +585,8 @@ class PdfMarkdown(Tool):
     name = "PDFをMarkdownにする"
     short = "PDFのMarkdown"
     group = "読み取り"
-    summary = "文字の情報があるPDFを、見出し、段落、表のついたMarkdownにします。AIに読ませるときや検索に向きます。スキャンしたPDFには使えません。"
+    summary = "文字の情報があるPDFを、見出しや表の形を記号で残したテキスト(Markdown)にします。AIに読ませるときや検索に向きます。スキャンしたPDFには使えません。"
+    topic = "markdown"
     accept = (".pdf",)
     fields = (
         field("trim", "くり返すヘッダー、フッター、ページ番号を除く", "bool", True),

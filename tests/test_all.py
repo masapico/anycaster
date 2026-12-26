@@ -71,6 +71,36 @@ def test_main(c):
     j, _ = run(c, "encoding", [("a.txt", "あ\n😀한".encode())], to="cp932"); ok(j["state"] == "error" and any("U+1F600" in w and "2行目" in w for w in j["warnings"]), "変換できない文字は止めて場所を報告")
     j, o = run(c, "encoding", [("a.txt", "😀".encode())], to="cp932", missing="ref"); ok(o["a.txt"] == b"&#x1F600;", "参照の形で残す")
     j, o = run(c, "encoding", [("a.xml", '<?xml version="1.0" encoding="Shift_JIS"?><a>表</a>'.encode("cp932"))]); ok(b'encoding="UTF-8"' in o["a.xml"], "XML宣言も更新")
+    # ---- 失われる文字 ----
+    enc = lambda t, **o: run(c, "encoding", [("a.txt", t.encode())], **o)
+    j, o = enc("葛\U000e0100城\n𠮷", to="cp932", missing="geta"); got = j["lost"]
+    ok(o["a.txt"].decode("cp932") == "葛城\n〓" and [(x["kind"], x["line"], x["to"], x["file"]) for x in got["items"]] == [("異体字", 1, "葛", "a.txt"), ("そのほか", 2, "〓", "a.txt")] and got["count"] == 2, f"異体字は元の字にし、失われた字と場所を返す {got}")
+    ok(c.post(f"/api/jobs/{j['id']}/received").json()["lost"] is None, "受け取ると、失われた文字の一覧も消える")
+    j, o = enc("葛\U000e0100", to="cp932", missing="ref"); ok(o["a.txt"].decode("cp932") == "葛&#xE0100;", "参照の形なら字形の指定も残す")
+    j, _ = enc("葛\U000e0100", to="cp932"); ok(j["state"] == "error" and j["lost"]["items"][0]["to"] is None, "既定では、字形が失われるときも止める")
+    j, o = enc("か\u3099、は\u309a", to="cp932"); ok(o["a.txt"].decode("cp932") == "が、ぱ" and not j["lost"], "分かれた濁点は合成する")
+    j, o = enc("👨\u200d👩\u200d👧!", to="cp932", missing="geta"); ok(o["a.txt"].decode("cp932") == "〓!" and j["lost"]["items"][0]["kind"] == "絵文字", "つながった絵文字は1字と数える")
+    j, o = enc("a\n\u3099", to="cp932", missing="geta"); ok(j["lost"]["items"][0]["line"] == 2, "行の頭の濁点でも行を数え違えない")
+    for k in ("cp932", "utf-8"):
+        j, o = enc("\ue000", to=k); ok(o["a.txt"].decode(k) == "\ue000" and any("外字が1か所" in w for w in j["warnings"]) and not j["lost"], f"外字は残して知らせる {k}")
+    j, o = enc("𠮷葛\U000e0100", to="utf-8"); ok(o["a.txt"].decode() == "𠮷葛\U000e0100" and not j["lost"] and not j["warnings"], "UTF-8では何も失わない")
+    j, o = enc("—¥", to="iso2022_jp"); ok(not j["lost"] and "―" in o["a.txt"].decode("iso2022_jp"), "JIS 似た横線に替える")
+    j, _ = enc("𠮷" * 60 + "😀", to="cp932", missing="geta"); ok(j["lost"]["count"] == 61 and len(j["lost"]["items"]) == 51, "一覧は種類ごとに50件まで")
+    j, o = run(c, "table", [("a.csv", "名\n𠮷\n".encode())], to="csv", encoding="cp932"); ok(j["state"] == "done" and j["lost"]["items"][0]["line"] == 2 and j["preview"]["rows"] == [["〓"]], "CSVを作る変換は、結果を出して知らせ、プレビューも結果に合わせる")
+    # ---- EUC-JP は選べないが、読めて、そのまま返せる ----
+    ok(not any(x["value"] == "euc_jp" for t in c.get("/api/tools").json()["tools"] for f in t["fields"] for x in f["options"]), "EUC-JPは選択肢にない")
+    ok(c.post("/api/jobs", data=dict(tool="encoding", options='{"to":"euc_jp"}'), files=[("files", ("a.txt", b"a"))]).status_code == 400, "EUC-JPの指定は断る")
+    j, o = run(c, "normalize", [("a.txt", "これは日本語の文章です。１２".encode("euc_jp"))]); ok(o["a.txt"].decode("euc_jp") == "これは日本語の文章です。12", "EUC-JPのファイルは、そのまま返せる")
+    from app.textio import encode_text
+    ok(encode_text("—¥￠", "euc_jp")[0].decode("euc_jp") == "―￥\u00a2", "EUC-JP ¥を\\にしない")
+    # ---- ヘルプ ----
+    import re
+    page, js = c.get("/help").text, "".join(c.get("/static/" + n).text for n in ("help.js", "slips.js"))
+    ids, tops = set(re.findall(r'id="(\w+)"', page)), set(re.findall(r"^  (\w+): \{ to:", js, re.M))
+    ok(set(re.findall(r'(?:to: |helpLink\()"(\w+)"', js)) | set(re.findall(r'href="#(\w+)"', page)) <= ids, "ヘルプのリンク先がすべてある")
+    ts = c.get("/api/tools").json()["tools"]
+    ok({x["topic"] for t in ts for x in [t, *t["fields"]]} - {""} == tops, "説明のない用語も、使われない説明もない")
+    ok(all(t["name"] in page for t in ts), "ヘルプに全部の変換がある")
     j, _ = run(c, "encoding", [("a.dat", bytes(range(256)) * 9)]); ok(j["state"] == "error", "バイナリは変換しない")
     # ---- Excel ----
     wb = openpyxl.Workbook(); ws = wb.active; ws.title = "実績"

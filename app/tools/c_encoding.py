@@ -2,7 +2,7 @@
 import re
 
 from ..core import Tool, UserError, field, register
-from ..textio import ENCODINGS, LABEL, describe_lost, detect, encode_text
+from ..textio import ENCODINGS, LABEL, NOTES, detect, encode_file
 
 _XML = re.compile(r"""^(\s*<\?xml[^>]*encoding\s*=\s*["'])([^"']+)(["'])""")
 _HTML = re.compile(r"""(<meta[^>]*charset\s*=\s*["']?)([\w\-]+)""", re.I)
@@ -15,15 +15,15 @@ class Encoding(Tool):
     name = "文字コードの変換"
     short = "文字コード"
     group = "文字"
-    summary = "テキスト、CSV、XMLなどの文字コードと改行をそろえます。元の文字コードは自動で判定します。"
+    summary = "文字化けを直したいときや、渡す先に文字コードを指定されたときに使います。元の文字コードは自動で判定します。"
     accept = (".txt", ".csv", ".tsv", ".xml", ".html", ".htm", ".json", ".log", ".md", ".ini", ".cfg", ".conf", ".sql", ".yaml", ".yml",
               ".css", ".js", ".py", ".java", ".c", ".h", ".cpp", ".cs", ".vb", ".bas", ".cls", ".vbs", ".bat", ".ps1", ".sh", ".dat", ".prn")
     fields = (
-        field("to", "変換後の文字コード", "select", "utf-8", ENCODINGS),
+        field("to", "変換後の文字コード", "select", "utf-8", ENCODINGS, notes=NOTES, topic="encoding"),
         field("from", "元の文字コード", "select", "auto", [("auto", "自動で判定")] + [(v, LABEL[v]) for v, _ in ENCODINGS if v != "utf-8-sig"]),
-        field("newline", "改行", "select", "keep", [("keep", "変えない"), ("crlf", "CRLF(Windows)"), ("lf", "LF(Linux、Mac)")]),
+        field("newline", "改行", "select", "keep", [("keep", "変えない"), ("crlf", "CRLF(Windows)"), ("lf", "LF(Linux、Mac)")], topic="newline"),
         field("missing", "変換先にない文字があったら", "select", "stop", [("stop", "そのファイルは変換しない"), ("geta", "〓に置き換える"), ("ref", "&#x…; の形で残す")],
-              help="Shift_JISなどに変換するときだけ関係します。", when={"to": ["cp932", "euc_jp", "iso2022_jp"]}),
+              help="Shift_JISなどに変換するときだけ関係します。", when={"to": ["cp932", "iso2022_jp"]}),
         field("declare", "XMLとHTMLの文字コード宣言も書き換える", "bool", True, advanced=True),
     )
 
@@ -52,15 +52,9 @@ class Encoding(Tool):
                     text = _XML.sub(lambda m: m[1] + _DECL[to] + m[3], text, count=1)
                 elif ext in (".html", ".htm"):
                     text = _HTML.sub(lambda m: m[1] + _DECL[to], text, count=1)
-            out, swapped, lost = encode_text(text, to, opts["missing"])
-            if lost:
-                what = describe_lost(lost)
-                if opts["missing"] == "stop":
-                    job.warn(f"{f.name}: {LABEL[to]}にない文字があるため、変換していません: {what}")
-                    continue
-                job.warn(f"{f.name}: {LABEL[to]}にない文字を置き換えました: {what}")
-            if swapped:
-                job.warn(f"{f.name}: 「～」「－」など、見た目が同じ別の文字に{swapped}か所置き換えました。")
+            out = encode_file(job, f.name, text, to, opts["missing"])
+            if out is None:
+                continue
             job.out(f.name).write_bytes(out)
             kinds[LABEL[src]] = kinds.get(LABEL[src], 0) + 1
             ok += 1

@@ -15,6 +15,11 @@ curl -b c.txt -X DELETE http://サーバー名:8000/api/jobs/受付番号
 - `files` はくり返して、いくつでも付けられます。PDFの結合などは、付けた順に処理します。ZIPの中身は名前の順です(2 は 10 より前)。
 - 結果が2つ以上あるときの `download` はZIPです。ファイル名には `xml_2files_20260401_093005.zip` のように、変換が終わった日時(サーバーの時刻)が付きます。1つずつ受け取るには `/api/jobs/受付番号/files/0` のように、`files` の並びの番号を付けます。
 - `state` は `waiting`、`running`、`done`、`received`、`error`、`cancelled` のどれかです。`error` のときは `error` に理由が、`warnings` に詳しい理由が入ります。
+- 変換先の文字コードにない文字があると、`lost` に入ります(なければ `null`)。`{"encoding": "Shift_JIS", "count": 2, "items": [{"file", "line", "char", "code", "kind", "to"}]}` の形です。`kind` は `異体字`、`外字`、`絵文字`、`そのほか`、`to` は置き換えた後の文字で、変換を止めたときは `null` です。`items` は種類ごとに50件まで、`count` は全部の数です。
+
+「文字コードの変換」のほかは、失われる文字があっても `done` になります。バッチでは `lost` が `null` かを確かめてください。
+
+EUC-JP は指定できません(400 になります)。EUC-JP のファイルは自動で判定して読めます。
 
 ## 変換ごとの指定
 
@@ -80,10 +85,10 @@ curl -b c.txt -X DELETE http://サーバー名:8000/api/jobs/受付番号
 
 | 指定 | 内容 | 値(太字が既定) |
 |---|---|---|
-| `to` | 変換後の文字コード | `utf-8-sig`、**`utf-8`**、`cp932`、`euc_jp`、`iso2022_jp`、`utf-16` |
-| `from` | 元の文字コード | **`auto`**、`utf-8`、`cp932`、`euc_jp`、`iso2022_jp`、`utf-16` |
+| `to` | 変換後の文字コード | `utf-8-sig`、**`utf-8`**、`cp932`、`iso2022_jp`、`utf-16` |
+| `from` | 元の文字コード | **`auto`**、`utf-8`、`cp932`、`iso2022_jp`、`utf-16` |
 | `newline` | 改行 | **`keep`**、`crlf`、`lf` |
-| `missing` | 変換先にない文字があったら(to が cp932 / euc_jp / iso2022_jp のとき) | **`stop`**、`geta`、`ref` |
+| `missing` | 変換先にない文字があったら(to が cp932 / iso2022_jp のとき) | **`stop`**、`geta`、`ref` |
 | `declare` | XMLとHTMLの文字コード宣言も書き換える | **true** / false |
 
 ### `normalize` 文字と日付の書き方をそろえる
@@ -97,7 +102,7 @@ curl -b c.txt -X DELETE http://サーバー名:8000/api/jobs/受付番号
 | `space` | 前後の空白と、続いた空白を取り除く | **true** / false |
 | `dup` | まったく同じ行を1つにする | true / **false** |
 | `header` | 最初の行は見出しなので変えない | **true** / false |
-| `encoding` | 文字コード | **`keep`**、`utf-8-sig`、`utf-8`、`cp932`、`euc_jp`、`iso2022_jp`、`utf-16` |
+| `encoding` | 文字コード | **`keep`**、`utf-8-sig`、`utf-8`、`cp932`、`iso2022_jp`、`utf-16` |
 
 ### `pdf` PDFをまとめる・分ける・変換する
 

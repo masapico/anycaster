@@ -80,7 +80,7 @@ class Ocr(Tool):
     fields = (
         field("formats", "受け取る形式", "checks", ["txt", "pdf"], [
             ("txt", "テキスト"), ("pdf", "検索できるPDF"), ("xlsx", "Excel(表と本文)"), ("csv", "表だけCSV"),
-            ("md", "Markdown"), ("json", "JSON(文字の位置つき)"), ("xml", "XML(文字の位置つき)")]),
+            ("md", "Markdown(見出しや表の形を記号で残したテキスト)"), ("json", "JSON(文字の位置つき)"), ("xml", "XML(文字の位置つき)")], topic="formats"),
         field("dpi", "PDFの読み取り精細さ", "select", "200", [("150", "150dpi(速い)"), ("200", "200dpi(標準)"), ("300", "300dpi(小さい文字向け)")],
               help="PDFを出したときだけ使います。", advanced=True),
         field("merge", "複数ファイルのテキストを1つにまとめる", "bool", False, when={"formats": ["txt"]}),

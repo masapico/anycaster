@@ -408,7 +408,7 @@ class Office(Tool):
     summary = "本文と表を、テキストやMarkdown、Excelで取り出します。変更履歴で消した文字は含めません。"
     accept = (".docx", ".docm", ".pptx", ".pptm")
     fields = (
-        field("formats", "受け取る形式", "checks", ["txt"], [("txt", "テキスト"), ("md", "Markdown(見出しと表つき)"), ("xlsx", "表だけExcel"), ("csv", "表だけCSV")]),
+        field("formats", "受け取る形式", "checks", ["txt"], [("txt", "テキスト"), ("md", "Markdown(見出しや表の形を記号で残したテキスト)"), ("xlsx", "表だけExcel"), ("csv", "表だけCSV")], topic="markdown"),
         field("notes", "PowerPointの発表者ノートも含める", "bool", True),
     )
 

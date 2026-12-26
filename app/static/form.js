@@ -1,5 +1,6 @@
 // 頼む側: ファイル → 変換 → 設定 → 送信
 import { $, bar, btn, el, size, svg, upload } from "./api.js";
+import { about } from "./help.js";
 
 const CHEV = '<svg class="dads-select__chevron" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17L3 8L4 7L12 15L20 7L21 8L12 17Z" fill="currentcolor"/></svg>';
 const DISC = '<svg class="dads-disclosure__icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentcolor"/><circle class="dads-disclosure__icon-circle" cx="12" cy="12" r="8" fill="currentcolor"/><path class="dads-disclosure__icon-triangle" d="M17 10H7L12 15L17 10Z" fill="Canvas"/></svg>';
@@ -36,12 +37,12 @@ function remember(t) {
 const visible = (f, v) => !f.when || Object.entries(f.when).every(([k, want]) => [v[k]].flat().some(x => want.includes(x)));
 
 /* ---- 1. ファイル ---- */
-function add(list) {
+function add(list, note = "") {
   const all = [...list].sort(byName), good = all.filter(f => ext(f.name) === ".zip" || tools.some(t => fits(t, f)));
   picked = [...picked, ...good];
   const usable = tools.filter(t => !t.unavailable && count(t));
   if (picked.length && (!cur || !count(cur))) choose(usable.length === 1 ? usable[0] : null);
-  render(all.length > good.length ? `扱えない形式の${all.length - good.length}件は加えていません。` : "");
+  render(all.length > good.length ? `扱えない形式の${all.length - good.length}件は加えていません。` : "", "", note);
 }
 
 function change(fn, key) {      // 並べ替えや削除のあとも、キーボードの位置を保つ
@@ -103,7 +104,7 @@ function card(t) {
     el("span", { className: "card__body" }, el("b", {}, t.name),
       el("span", { className: "card__sum", id }, why || part || t.summary, el("small", {}, kinds.slice(0, 6).join("、") + (kinds.length > 6 ? " など" : "")))));
 }
-function renderTools() {
+function renderTools(note) {
   const box = (title, list) => list.length ? el("fieldset", { className: "group" }, el("legend", {}, title), el("div", { className: "cards" }, ...list.map(card))) : null;
   let out;
   if (picked.length) {
@@ -112,7 +113,7 @@ function renderTools() {
   } else {
     out = [...new Set(tools.map(t => t.group))].map(g => box(g, tools.filter(t => t.group === g)));
   }
-  $("#tools").replaceChildren(...out.filter(Boolean));
+  $("#tools").replaceChildren(...(note ? [el("p", { className: "carried", role: "status" }, note)] : []), ...out.filter(Boolean));
 }
 
 /* ---- 3. 設定 ---- */
@@ -131,17 +132,20 @@ function input(f, v, changed) {
     }));
     return el("fieldset", { className: "dads-form-control-label", "data-size": "md" },
       el("legend", { className: "dads-form-control-label__legend" }, el("span", { className: "dads-form-control-label__label" }, f.label)), note,
-      el("div", { className: "dads-form-control-label__field checks" }, ...boxes));
+      el("div", { className: "dads-form-control-label__field checks" }, ...boxes), about(f.topic));
   }
-  let c;
+  let c, caution = null;
   if (f.type === "select") {
-    const s = el("select", { id, className: "dads-select__select", "data-size": "md", "aria-describedby": help, onchange(e) { v[f.name] = e.target.value; changed(); } }, ...f.options.map(o => el("option", { value: o.value }, o.label)));
+    const warn = () => { caution.textContent = f.notes[v[f.name]] || ""; caution.hidden = !caution.textContent; };
+    const s = el("select", { id, className: "dads-select__select", "data-size": "md", "aria-describedby": help, onchange(e) { v[f.name] = e.target.value; warn(); changed(); } }, ...f.options.map(o => el("option", { value: o.value }, o.label)));
     s.value = v[f.name];
+    caution = el("p", { className: "caution", role: "status" });
+    warn();
     c = el("span", { className: "dads-select" }, el("span", { className: "dads-select__control" }, s, svg(CHEV)));
   } else {
     c = el("span", { className: "dads-input-text" }, el("input", { id, className: "dads-input-text__input", "data-size": "md", type: "text", value: v[f.name], maxLength: 200, autocomplete: "off", "aria-describedby": help, oninput(e) { v[f.name] = e.target.value; } }));
   }
-  return el("div", { className: "dads-form-control-label", "data-size": "md" }, el("label", { className: "dads-form-control-label__label", htmlFor: id }, f.label), note, el("div", { className: "dads-form-control-label__field" }, c));
+  return el("div", { className: "dads-form-control-label", "data-size": "md" }, el("label", { className: "dads-form-control-label__label", htmlFor: id }, f.label), note, el("div", { className: "dads-form-control-label__field" }, c), caution, about(f.topic));
 }
 
 let drawnFor = null;            // 設定欄は、変換を替えたときだけ作り直す(入力中の位置を失わないため)
@@ -163,7 +167,7 @@ function renderOpts(force) {
       try { localStorage.removeItem(storeKey(t)); } catch { /* 保存していないだけ */ }
       renderOpts(true);
       $("#opts button").focus();
-    })), el("p", { className: "note" }, t.summary), el("div", { className: "fields" }, ...plain), ...(more ? [more] : []));
+    })), el("p", { className: "note" }, t.summary), ...[about(t.topic)].filter(Boolean), el("div", { className: "fields" }, ...plain), ...(more ? [more] : []));
 }
 
 /* ---- 控えから戻ってくる: やり直しと、結果の再利用 ---- */
@@ -191,12 +195,26 @@ export function again(id) {
   render();
   show("#h_opts");
 }
-export function useFiles(files) {
+export function useFiles(files, note) {
   if (sending) throw Error("送信が終わってから、もう一度押してください。");
   picked = [];
   cur = null;
-  add(files);
+  add(files, note);
   show("#h_tools");
+}
+
+/* 文字が失われた変換を、同じファイルと設定のまま UTF-8 で作り直す */
+const codecField = t => t.fields.find(f => f.options.some(o => o.value === "utf-8-sig"));
+export const canRemake = id => sent.has(id) && !!codecField(sent.get(id).tool);
+export async function remake(id) {
+  if (sending) throw Error("送信が終わってから、もう一度押してください。");
+  const { tool, opts, files } = sent.get(id);
+  // BOMはExcelのために付ける。スクリプトなどでは動かなくなるので付けない
+  const bom = tool.id !== "encoding" || files.every(f => [".csv", ".tsv"].includes(ext(f.name)));
+  const { job, msg } = await post(tool, { ...structuredClone(opts), [codecField(tool).name]: bom ? "utf-8-sig" : "utf-8" }, files);
+  render();
+  if (msg) throw Error(msg);
+  onsent(!!job);
 }
 
 /* ---- 送信 ---- */
@@ -218,33 +236,38 @@ function renderGo(msg = "") {
     ...(over || msg ? [el("p", { className: "err", role: "alert" }, over || msg)] : []));
 }
 
-async function send() {
-  const t = cur, v = vals[t.id], opts = structuredClone(v), files = picked.filter(f => fits(t, f)), d = new FormData();
+/** 送って {job, msg} を返す。中止したときは両方とも空 */
+async function post(t, opts, files) {
+  const d = new FormData();
   d.append("tool", t.id);
-  d.append("options", JSON.stringify(Object.fromEntries(t.fields.filter(f => visible(f, v)).map(f => [f.name, v[f.name]]))));
+  d.append("options", JSON.stringify(Object.fromEntries(t.fields.filter(f => visible(f, opts)).map(f => [f.name, opts[f.name]]))));
   files.forEach(f => d.append("files", f, f.name));
   const up = upload("/api/jobs", d, p => { if (sending && sending.percent !== p) { sending.percent = p; $("#go p").textContent = p < 100 ? `送信中 ${p}%` : "サーバーが受け付けています"; const b = $("#go [role=progressbar]"); b.setAttribute("aria-valuenow", p); b.firstChild.style.setProperty("--value", p); } });
   sending = { percent: 0, abort: up.abort };
   render();
-  let msg = "", done = false;
+  let msg = "", job = null;
   try {
-    const job = await up.promise;
-    done = !!job;
-    if (done) sent.set(job.id, { tool: t, opts, files });
-    if (done) picked = picked.filter(f => !files.includes(f));
-    if (picked.length && !count(cur)) choose(null);
+    job = await up.promise;
+    if (job) sent.set(job.id, { tool: t, opts, files });
   } catch (e) {
     const bad = e.status ? null : await unreadable(files);      // ファイルが読めないときも、通信の失敗と同じに見える
     msg = bad ? `「${bad.name}」を読めません。選んだ後に移動または変更されています。一覧から外して、選び直してください。` : e.message;
   }
   sending = null;
-  render("", msg);
-  onsent(done);
+  return { job, msg };
 }
 
-function render(fileMsg = "", sendMsg = "") {
+async function send() {
+  const files = picked.filter(f => fits(cur, f)), { job, msg } = await post(cur, structuredClone(vals[cur.id]), files);
+  if (job) picked = picked.filter(f => !files.includes(f));
+  if (picked.length && !count(cur)) choose(null);
+  render("", msg);
+  onsent(!!job);
+}
+
+function render(fileMsg = "", sendMsg = "", note = "") {
   renderFiles(fileMsg);
-  renderTools();
+  renderTools(note);
   renderOpts();
   renderGo(sendMsg);
 }

@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>使い方とヘルプ | AnyCaster</title><link rel="icon" href="data:,">
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/dads.css"><link rel="stylesheet" href="/static/app.css"></head><body>
+<header class="head"><div class="head__in">
+<h1 class="dads-u-std-28B-150">AnyCaster <span class="dads-u-std-16N-170">使い方とヘルプ</span></h1>
+<label class="theme">画面の色 <select id="theme"><option value="auto">自動</option><option value="light">明るい</option><option value="dark">暗い</option></select></label>
+</div></header>
+<main class="guide">
+<p>変換の画面は、元のタブに残っています。読み終わったら、このタブを閉じてください。</p>
+<nav aria-label="目次"><ul>
+<li><a href="#start">やりたいことから選ぶ</a></li>
+<li><a href="#chain">結果を続けて変換する</a></li>
+<li><a href="#markdown">Markdownとは</a></li>
+<li><a href="#data">表とデータの形式</a></li>
+<li><a href="#encoding">文字コードとは</a></li>
+<li><a href="#lost">失われる文字</a></li>
+<li><a href="#standard">文字の標準化に対応したデータ</a></li>
+<li><a href="#trouble">困ったとき</a></li>
+</ul></nav>
+
+<section id="start"><h2>やりたいことから選ぶ</h2>
+<div class="scroll"><table><thead><tr><th scope="col">やりたいこと</th><th scope="col">選ぶ変換</th></tr></thead><tbody>
+<tr><td>スキャンした紙や写真を文字にしたい</td><td>画像・PDFの文字読み取り</td></tr>
+<tr><td>PDFをAIに読ませたい</td><td>PDFをMarkdownにする(スキャンしたPDFなら「画像・PDFの文字読み取り」でMarkdownを選ぶ)</td></tr>
+<tr><td>WordやPowerPointから文字だけを取り出したい</td><td>Word・PowerPointの文字を取り出す</td></tr>
+<tr><td>Excelをシステムに取り込みたい</td><td>ExcelをきれいなCSVにする</td></tr>
+<tr><td>CSVやJSONをExcelで見たい</td><td>表データの形式を変える</td></tr>
+<tr><td>たくさんのXMLを1つの表にしたい</td><td>XMLを表データにまとめる</td></tr>
+<tr><td>文字化けを直したい</td><td>文字コードの変換</td></tr>
+<tr><td>全角と半角、和暦と西暦をそろえたい</td><td>文字と日付の書き方をそろえる</td></tr>
+<tr><td>PDFをまとめたい、分けたい</td><td>PDFをまとめる・分ける・変換する</td></tr>
+</tbody></table></div>
+<p>先にファイルを入れると、そのファイルに使える変換だけが上に並びます。</p></section>
+
+<section id="chain"><h2>結果を続けて変換する</h2>
+<p>変換が終わったら「この結果を次の変換に使う」を押します。結果がそのまま次の入力になるので、保存して選び直す必要はありません。元の結果も、期限までは受け取れます。</p>
+<h3>例: 紙の一覧表をExcelにする</h3>
+<ol><li>「画像・PDFの文字読み取り」で「表だけCSV」を選ぶ</li><li>「文字と日付の書き方をそろえる」で、全角の数字や日付をそろえる</li><li>「表データの形式を変える」で「Excel」を選ぶ</li></ol>
+<p>読み取りは間違えることがあります。金額と数量は、原本と見比べてください。</p>
+<p>Shift_JISが必要なときは、<strong>最後の変換で</strong>選んでください。途中で選ぶと、失われた文字は後の変換で戻せません。</p></section>
+
+<section id="markdown"><h2>Markdownとは</h2>
+<p>見出しや箇条書き、表を、簡単な記号で表したテキストです。「マークダウン」と読み、ファイル名は .md で終わります。</p>
+<div class="scroll"><table><thead><tr><th scope="col">Markdownの書き方</th><th scope="col">表す内容</th></tr></thead><tbody>
+<tr><td><pre># 見積書</pre></td><td>大きな見出し「見積書」</td></tr>
+<tr><td><pre>## 条件</pre></td><td>その下の見出し「条件」</td></tr>
+<tr><td><pre>- 納期は3月
+- 送料は無料</pre></td><td>箇条書き</td></tr>
+<tr><td><pre>| 品名 | 数量 |
+| --- | --- |
+| 机 | 2 |</pre></td><td>「品名」と「数量」の2列の表</td></tr>
+</tbody></table></div>
+<h3>向いている使い方</h3><ul><li>AIに読ませる。どこが見出しで、どこが表かが伝わります</li><li>文書を検索する、社内のWikiに載せる</li></ul>
+<h3>開き方</h3><p>メモ帳などのテキストを開くアプリで開けます。ダブルクリックで開かないときは、右クリックして「プログラムから開く」でメモ帳を選びます。記号がそのまま見えますが、正しい状態です。</p>
+<p>印刷や配布に使うなら、Markdownではなく元のPDFやWordを使ってください。</p></section>
+
+<section id="data"><h2>表とデータの形式</h2>
+<div class="scroll"><table><thead><tr><th scope="col">形式</th><th scope="col">特徴</th></tr></thead><tbody>
+<tr><th scope="row">Excel</th><td>人が見て、直すのに向きます。先頭の0や長い番号も、そのまま表示されます</td></tr>
+<tr><th scope="row">CSV</th><td>値をカンマで区切ったテキスト。多くのシステムが読めます。Excelで直接開くと、先頭の0が消えることがあります</td></tr>
+<tr><th scope="row">TSV</th><td>カンマの代わりにタブで区切ったもの</td></tr>
+<tr><th scope="row">JSON、JSON Lines、XML</th><td>プログラムどうしでデータを渡す形式。指定されたときに選びます</td></tr>
+</tbody></table></div></section>
+
+<section id="encoding"><h2>文字コードとは</h2>
+<p>文字をファイルに記録するときの決まりです。書いた側と読む側で決まりが違うと、「譁�蟄�」のように文字化けします。ファイルが壊れたわけではなく、正しい文字コードで読めば元に戻ります。</p>
+<div class="scroll"><table><thead><tr><th scope="col">渡す先</th><th scope="col">選ぶもの</th></tr></thead><tbody>
+<tr><td>Excelで開く</td><td>UTF-8(BOM付き)</td></tr>
+<tr><td>ほかのシステム、AI、Webサービス</td><td>UTF-8(BOMなし)</td></tr>
+<tr><td>「Shift_JIS」「SJIS」「CP932」「ANSI」と指定された</td><td>Shift_JIS(<a href="#lost">失われる文字</a>を先に読んでください)</td></tr>
+<tr><td>分からない</td><td>UTF-8。世界中の文字を表せるので、文字が失われません</td></tr>
+</tbody></table></div>
+<p>「BOM」は、ファイルの先頭に付ける、UTF-8だと知らせる目印です。Excelは、これがないとCSVを文字化けさせることがあります。</p>
+<h3>改行(CRLFとLF)</h3><p>行の終わりの記号です。WindowsはCRLF、LinuxとMacはLFを使います。指定がなければ変えなくて構いません。</p></section>
+
+<section id="lost"><h2>失われる文字</h2>
+<p>Shift_JISは、使える文字の数が限られた古い決まりです。そこにない文字は記録できず、「〓」(げた)などに置き換わります。</p>
+<div class="scroll"><table><thead><tr><th scope="col">種類</th><th scope="col">例</th><th scope="col">Shift_JISにすると</th></tr></thead><tbody>
+<tr><th scope="row">一部の漢字</th><td>𠮷(土に口の「よし」)</td><td>〓になります</td></tr>
+<tr><th scope="row">異体字</th><td>「葛」や「辻」などの、細かな字形を指定したもの</td><td>字形の指定が消え、標準の字形になります</td></tr>
+<tr><th scope="row">外字</th><td>組織やPCで独自に登録した字</td><td>登録したPC以外では、違う字や空白に見えることがあります。UTF-8でも同じです</td></tr>
+<tr><th scope="row">絵文字、外国の文字</th><td>😀、é、한</td><td>〓になります</td></tr>
+</tbody></table></div>
+<p>「髙」「﨑」「㈱」「①」は、AnyCasterのShift_JIS(CP932)では残ります。JIS(ISO-2022-JP)では失われます。</p>
+<p><strong>一度〓になった文字は、その結果からは元に戻せません。</strong>元のファイルは消さずに残してください。</p>
+<h3>失われる文字が見つかったら</h3>
+<ul><li>受け取りボタンの上に、失われる文字とその場所が出ます。氏名や地名が含まれていないか確かめてください。</li>
+<li>「UTF-8で作り直す」を押すと、文字を失わずに作り直せます。渡す先がUTF-8を読めるかを確かめてください。</li>
+<li>Shift_JISしか使えないときは、どの字で代用するかを渡す先と決め、元のファイルを直してから変換してください。</li></ul>
+<h3>見た目が同じ字への置き換え</h3><p>「—」と「―」のように、見た目がほぼ同じ別の文字があります。この場合は変換先にある字に置き換え、その数を知らせます。</p></section>
+
+<section id="standard"><h2>文字の標準化に対応したデータ</h2>
+<p>自治体の標準準拠システムでは、氏名などに、デジタル庁が定めた「行政事務標準文字」を使います。戸籍などの細かな字形の違いを区別できるよう、多くの文字が含まれています。</p>
+<ul><li>Shift_JISにすると、この区別が失われたり、〓になったりします。できるだけUTF-8のまま扱ってください。</li>
+<li>UTF-8でも、対応するフォントのないPCでは、正しく表示されないことがあります。見えなくても、データが失われたとは限りません。</li>
+<li>AnyCasterは、代わりの字を推測して当てることはしません。デジタル庁は、行政事務標準文字からJIS X 0213への代替先をまとめた「代替マップ」を公開しています。ただし、JIS X 0213の字にも、Shift_JIS(CP932)にないものがあります。</li>
+<li>どの字で代用してよいかは、業務の決まりと、渡す先の仕様で確かめてください。</li></ul></section>
+
+<section id="trouble"><h2>困ったとき</h2>
+<h3>「安全にダウンロードできません」と出る</h3><p>社内のhttp接続のために出る表示です。ブラウザのダウンロード欄で「保存」または「保持」を選んでください。</p>
+<h3>結果が消えた</h3><p>結果は、受け取るとすぐにサーバーから消えます。受け取らなくても、画面に出ている時刻に消えます。もう一度変換してください。</p>
+<h3>CSVをExcelで開くと文字化けする</h3><p>「文字コードの変換」で「Excelで開く」を選んで変換してください。</p>
+<h3>CSVをExcelで開くと、番号の先頭の0が消える</h3><p>Excelが数字とみなすためです。「表データの形式を変える」でExcelにしてから開いてください。</p>
+<h3>PDFから文字が取れない</h3><p>スキャンしたPDFには文字の情報がありません。「画像・PDFの文字読み取り」を使ってください。</p>
+<h3>文字化けしたファイルが直らない</h3><p>「元の文字コード」を自動から変えて試してください。文字がすでに「?」や「〓」に置き換わっているファイルは直せません。</p></section>
+</main></body></html>

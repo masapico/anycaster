@@ -1,6 +1,7 @@
 // 受け取る側: 進み具合、結果の受け取り、期限の表示
 import { $, api, bar, btn, call, el, size, svg } from "./api.js";
-import { again, canAgain, forget, ready, usable, useFiles } from "./form.js";
+import { again, canAgain, canRemake, forget, ready, remake, usable, useFiles } from "./form.js";
+import { helpLink } from "./help.js";
 
 const DISC = '<svg class="dads-disclosure__icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentcolor"/><circle class="dads-disclosure__icon-circle" cx="12" cy="12" r="8" fill="currentcolor"/><path class="dads-disclosure__icon-triangle" d="M17 10H7L12 15L17 10Z" fill="Canvas"/></svg>';
 let jobs = [], offline = false;
@@ -67,7 +68,7 @@ async function next(j) {
       if (j.files.length > ZIP_OVER) got.push(await get("download", `変換結果_${j.files.length}件_${stamp(j.finished)}.zip`));
       else for (const [i, f] of j.files.entries()) got.push(await get("files/" + i, f.name));
     }
-    useFiles(got.map(f => new File([f.blob], f.name)));
+    useFiles(got.map(f => new File([f.blob], f.name)), `「${j.title}」の変換結果を入れました。次の変換を選んでください。`);
   } catch (e) { st.err = e.message; }
   st.busy = "";
   slips();
@@ -77,6 +78,17 @@ function retry(j) {
   local.set(j.id, st);
   st.err = "";
   try { again(j.id); } catch (e) { st.err = e.message; }
+  slips();
+}
+
+async function toUtf8(j) {
+  const st = local.get(j.id) || {};
+  local.set(j.id, st);
+  st.err = "";
+  st.busy = "remake";
+  slips();
+  try { await remake(j.id); } catch (e) { st.err = e.message; }
+  st.busy = "";
   slips();
 }
 
@@ -104,18 +116,42 @@ function preview(p) {
   return el("div", { className: "pv", tabIndex: 0, role: "region", "aria-label": "結果の一部" }, body);
 }
 
+/** 変換先の文字コードにない文字の一覧。受け取る前に気づけるよう、受け取りボタンより上に出す */
+function losses(j, st) {
+  const { encoding, count, items } = j.lost, cell = (...c) => el("td", {}, ...c);
+  const result = x => x.to == null ? "変換していません" : x.kind === "異体字" && x.to !== "〓" ? `${x.to}(字形の指定なし)` : x.to;
+  const head = el("tr", {}, ...["文字", "場所", "結果"].map(h => el("th", { className: "dads-table__col-header", scope: "col" }, h)));
+  return el("section", { className: "lost" },
+    el("div", { className: "dads-notification-banner", "data-style": "color-chip", "data-type": "warning" },
+      el("strong", {}, `${encoding}では表せない文字が${count.toLocaleString()}か所あります`),
+      el("div", { className: "pv", tabIndex: 0, role: "region", "aria-label": "失われる文字の一覧" }, el("div", { className: "dads-table" }, el("table", { className: "dads-table__table", "data-cell-border": "" },
+        el("thead", {}, head), el("tbody", {}, ...items.map(x => el("tr", {}, cell(x.char, el("small", {}, `${x.kind === "そのほか" ? "" : x.kind + " "}${x.code}`)), cell(`${x.file} ${x.line}行目`), cell(result(x)))))))),
+      items.length < count ? el("p", {}, `ほか${(count - items.length).toLocaleString()}か所`) : null,
+      el("p", {}, "氏名や地名が含まれていないか確かめてください。", helpLink("lost", "失われる文字について"))),
+    canRemake(j.id) ? btn(st.busy === "remake" ? "送信中" : "UTF-8で作り直す", "solid-fill", "md", () => toUtf8(j), { disabled: !!st.busy, cls: "main" })
+      : el("p", {}, "文字を残すには、元のファイルをもう一度選び、文字コードでUTF-8を選んで変換してください。"));
+}
+/** 一覧に出したものは、注意の文では繰り返さない */
+const cautions = j => j.lost ? j.warnings.filter(w => !w.includes(`${j.lost.encoding}にない文字`)) : j.warnings;
+
 const views = {
   waiting: j => [el("p", {}, j.ahead ? `順番待ちです。前に${j.ahead}件あります。` : "まもなく始まります。")],
   running: j => [bar(j.total ? Math.round(j.done / j.total * 100) : 0, "進み具合"), el("p", {}, j.label || "処理中")],
-  error: j => [banner("error", j.error), j.warnings.length ? disclosure(`詳しい理由 ${j.warnings.length}件`, bullets(j.warnings)) : null],
+  error(j, st) {
+    const why = cautions(j);
+    return [banner("error", j.error), why.length ? disclosure(`詳しい理由 ${why.length}件`, bullets(why)) : null, j.lost ? losses(j, st) : null];
+  },
   gone: () => [banner("info-2", "期限が過ぎたか、サーバーが再起動したため消えました。必要なら、もう一度変換してください。")],
   cancelled: () => [el("p", {}, "取り消しました。")],
   done(j, st) {
     const only = j.files.length === 1 ? j.files[0] : null, until = new Date(j.expires * 1000).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+    const why = cautions(j), label = only ? `${only.name} を受け取る` : `${j.files.length}件まとめて受け取る(ZIP)`;
     return [el("p", {}, j.summary),
-      j.warnings.length ? banner("warning", `確かめてほしいこと ${j.warnings.length}件`, j.warnings, j.warnings.length < 4) : null,
+      why.length ? banner("warning", `確かめてほしいこと ${why.length}件`, why, why.length < 4) : null,
       j.preview ? preview(j.preview) : null,
-      btn(st.busy === "take" ? "受け取り中" : only ? `${only.name} を受け取る` : `${j.files.length}件まとめて受け取る(ZIP)`, "solid-fill", "md", () => take(j), { disabled: !!st.busy, cls: "main" }),
+      j.files.some(f => /\.md$/i.test(f.name)) ? el("p", { className: "note" }, "拡張子が .md のファイルは、メモ帳などで開けます。", helpLink("markdown", "Markdownとは")) : null,
+      j.lost ? losses(j, st) : null,
+      btn(st.busy === "take" ? "受け取り中" : j.lost ? `このまま ${label}` : label, j.lost && canRemake(j.id) ? "outline" : "solid-fill", "md", () => take(j), { disabled: !!st.busy, cls: "main" }),
       only ? null : disclosure("1件ずつ受け取る", el("ul", { className: "files" }, ...j.files.map((f, i) => el("li", {}, btn(`${f.name}(${size(f.size)})`, "text", "sm", () => take(j, i), { disabled: !!st.busy }))))),
       el("p", { className: "note" }, `受け取ると、サーバーからすぐ消えます。受け取らなくても${until}に消えます。`)];
   },
@@ -131,11 +167,12 @@ const views = {
 /** 次にできること。元のファイルや結果がこのページに残っているときだけ出す */
 function follow(j, st, k) {
   const names = j.state === "done" ? j.files.map(f => f.name) : j.state === "received" && k?.size ? st.names || [] : [];
-  const acts = [
-    usable(names) ? btn(st.busy === "next" ? "読み込み中" : "この結果を次の変換に使う", "outline", "sm", () => next(j), { disabled: !!st.busy }) : null,
-    canAgain(j.id) && j.state !== "waiting" && j.state !== "running" ? btn("設定を変えてもう一度", "outline", "sm", () => retry(j), { disabled: !!st.busy }) : null,
-  ].filter(Boolean);
-  return acts.length ? el("div", { className: "follow" }, ...acts) : null;
+  return [
+    usable(names) ? el("section", { className: "chain" }, el("h4", {}, "続けて変換する"),
+      btn(st.busy === "next" ? "読み込み中" : "この結果を次の変換に使う", "outline", "md", () => next(j), { disabled: !!st.busy }),
+      j.state === "done" ? el("p", { className: "note" }, "受け取らなくても使えます。元の結果も、期限までは残ります。") : null) : null,
+    canAgain(j.id) && j.state !== "waiting" && j.state !== "running" ? btn("設定を変えてもう一度", "text", "sm", () => retry(j), { disabled: !!st.busy }) : null,
+  ];
 }
 
 function slip(j) {
@@ -143,7 +180,7 @@ function slip(j) {
   return el("article", { className: "slip" },
     el("div", { className: "slip__top" }, el("h3", { className: "dads-u-std-16B-170" }, j.title), btn(verb, "text", "xs", () => drop(j), { aria: `${j.title}を${verb}` })),
     el("p", { className: "note" }, j.tool_name), ...views[j.state](j, st, kept.get(j.id)),
-    follow(j, st, kept.get(j.id)),
+    ...follow(j, st, kept.get(j.id)),
     st.err ? el("p", { className: "err", role: "alert" }, st.err) : null);
 }
 
@@ -176,7 +213,7 @@ function slips() {
   const list = jobs.length ? jobs.map(draw) : null;
   tab();
   if (!list) {
-    if (!box.dataset.empty) { box.dataset.empty = 1; box.replaceChildren(el("p", {}, "変換を頼むと、ここに進み具合と受け取りボタンが出ます。")); }
+    if (!box.dataset.empty) { box.dataset.empty = 1; box.replaceChildren(el("p", {}, "変換を頼むと、ここに進み具合と受け取りボタンが出ます。終わった結果は、そのまま次の変換にも使えます。")); }
     return;
   }
   delete box.dataset.empty;
@@ -205,7 +242,7 @@ export async function poll() {
     offline = false;
     const ids = new Set(d.mine.map(j => j.id)), ended = ["received", "gone", "error", "cancelled"];
     // サーバーから消えても、保存し直せるものと、受け取る前に消えたものは画面に残す
-    const rest = jobs.filter(j => !ids.has(j.id) && !dropped.has(j.id)).map(j => ended.includes(j.state) ? j : { ...j, state: "gone", preview: null, warnings: [], files: [] });
+    const rest = jobs.filter(j => !ids.has(j.id) && !dropped.has(j.id)).map(j => ended.includes(j.state) ? j : { ...j, state: "gone", preview: null, lost: null, warnings: [], files: [] });
     jobs = [...d.mine.filter(j => !dropped.has(j.id)), ...rest];
     load(d.queue);
     slips();

@@ -2,6 +2,7 @@
 import csv
 import io
 import re
+import unicodedata
 
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
@@ -11,9 +12,12 @@ from openpyxl.utils import get_column_letter
 
 from .core import UserError
 
-ENCODINGS = [("utf-8-sig", "UTF-8(BOM付き、Excelで直接開ける)"), ("utf-8", "UTF-8(BOMなし)"),
-             ("cp932", "Shift_JIS(Windows拡張、CP932)"), ("euc_jp", "EUC-JP"),
-             ("iso2022_jp", "JIS(ISO-2022-JP)"), ("utf-16", "UTF-16(BOM付き)")]
+# 画面で選べるもの。EUC-JPは選べないが、届いたファイルを読むことと、そのまま返すことはできる
+ENCODINGS = [("utf-8-sig", "Excelで開く(UTF-8、BOM付き)"), ("utf-8", "ほかのシステムやAIに渡す(UTF-8、BOMなし)"),
+             ("cp932", "古いWindowsのシステムに渡す(Shift_JIS、CP932)"),
+             ("iso2022_jp", "指定されたときだけ使う(JIS、ISO-2022-JP)"), ("utf-16", "指定されたときだけ使う(UTF-16、BOM付き)")]
+_CHECK = "異体字、外字、絵文字などは失われるか、違う字に見えることがあります。氏名や地名では特に注意してください。渡す先の指定がなければ、UTF-8を選んでください。"
+NOTES = {"cp932": _CHECK, "iso2022_jp": "「髙」「﨑」「㈱」「①」なども失われます。" + _CHECK}
 LABEL = {"utf-8-sig": "UTF-8(BOM付き)", "utf-8": "UTF-8", "cp932": "Shift_JIS", "euc_jp": "EUC-JP",
          "iso2022_jp": "JIS", "utf-16": "UTF-16", "utf-16-le": "UTF-16LE", "utf-16-be": "UTF-16BE", "ascii": "ASCII"}
 
@@ -21,8 +25,12 @@ LABEL = {"utf-8-sig": "UTF-8(BOM付き)", "utf-8": "UTF-8", "cp932": "Shift_JIS"
 csv.field_size_limit(1 << 30)          # 既定の13万文字では、長い備考欄で止まる
 _NEAR = {"cp932": {"\u301c": "\uff5e", "\u2212": "\uff0d", "\u2014": "\u2015", "\u2016": "\u2225",
                    "\u00a2": "\uffe0", "\u00a3": "\uffe1", "\u00ac": "\uffe2", "\u00a0": " ", "\u00a5": "\uffe5"}}
-_NEAR["euc_jp"] = _NEAR["iso2022_jp"] = {"\uff5e": "\u301c", "\uff0d": "\u2212", "\u2015": "\u2014",
-                                         "\u2225": "\u2016", "\u00a0": " ", "\u00a5": "\uffe5"}
+_NEAR["euc_jp"] = _NEAR["iso2022_jp"] = {"\uff5e": "\u301c", "\uff0d": "\u2212", "\u2014": "\u2015", "\u2225": "\u2016", "\uffe0": "\u00a2",
+                                         "\uffe1": "\u00a3", "\uffe2": "\u00ac", "\u00a0": " ", "\u00a5": "\uffe5"}
+_VS = "\ufe00-\ufe0f\U000e0100-\U000e01ef"       # 直前の字の字形を指定する、見えない文字
+_MARK = "\u0300-\u036f\u3099\u309a"              # 直前の字に重ねる濁点など
+_UNIT = re.compile(f"[^{_VS}{_MARK}\n](?:[{_VS}{_MARK}]|\u200d[^{_VS}{_MARK}\n])+|.", re.S)      # U+200D は絵文字どうしをつなぐ
+_PRIVATE = re.compile("[\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]")       # 外字の置き場所
 
 
 def _score(text):
@@ -86,43 +94,101 @@ def detect(data):
     return found[0][1], sure
 
 
+def _can(s, codec):
+    try:
+        s.encode(codec)
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
 def encode_text(text, codec, on_error="stop"):
-    """(bytes, 似た文字に置換した数, 変換できない文字の一覧[(行, 文字)]) を返す。"""
+    """(bytes, 似た文字に置換した数, 失われる文字の一覧[(行, 文字, 置き換えた後)]) を返す。
+    「文字」は、字形の指定などがつくと2文字以上になる。"""
     if codec.startswith("utf"):
         if any(0xD800 <= ord(c) <= 0xDFFF for c in text):
             text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
         return text.encode(codec), 0, []
     near = _NEAR.get(codec, {})
-    try:
-        return text.encode(codec), 0, []
-    except UnicodeEncodeError:
-        pass
-    out, lost, swapped, line = [], [], 0, 1
-    for c in text:
-        if c == "\n":
+    swapped = 0
+    if codec == "euc_jp":                   # Pythonは「¥」を黙って「\\」にするため、先に置き換える
+        swapped = text.count("\u00a5")
+        text = text.replace("\u00a5", near["\u00a5"])
+    if _can(text, codec):
+        return text.encode(codec), swapped, []
+    gone = lambda c: "〓" if on_error != "ref" else f"&#x{ord(c):X};"
+    out, lost, line = [], [], 1
+    known = {}                              # 同じ字を何度も調べない
+    for m in _UNIT.finditer(text):
+        u = m[0]
+        if u == "\n":
             line += 1
-        try:
-            c.encode(codec)
-            out.append(c)
-            continue
-        except UnicodeEncodeError:
-            pass
-        if c in near:
-            out.append(near[c])
-            swapped += 1
-        else:
-            lost.append((line, c))
-            out.append("〓" if on_error != "ref" else f"&#x{ord(c):X};")
+        if u not in known:
+            known[u] = _fit(u, codec, near, gone)
+        new, swap, bad = known[u]
+        out.append(new)
+        swapped += swap
+        if bad:
+            lost.append((line, u, new))
     return "".join(out).encode(codec), swapped, lost
+
+
+def _fit(u, codec, near, gone):
+    """1字ぶんを codec で書ける形にする。(書ける文字, 似た文字に替えたか, 失われたか)"""
+    if _can(u, codec):
+        return u, 0, False
+    if len(u) == 1:
+        return (near[u], 1, False) if u in near else (gone(u), 0, True)
+    joined = unicodedata.normalize("NFC", u)    # 「か」+濁点は「が」にする。元の字が別の字に変わる合成はしない
+    if len(joined) == 1 and _can(joined, codec):
+        return joined, 1, False
+    base, marks = u[0], u[1:]
+    new = base if _can(base, codec) else near.get(base) or gone(base)
+    if gone(marks[0]) != "〓":                  # 参照の形なら、字形の指定も残せる
+        return new + "".join(c if _can(c, codec) else gone(c) for c in marks), 0, True
+    rest = "".join(c if _can(c, codec) else "〓" for c in marks if not re.match(f"[{_VS}]", c))
+    return new + ("" if new == "〓" else rest), 0, True
 
 
 def describe_lost(lost):
     seen = {}
-    for line, c in lost:
+    for line, c, _ in lost:
         seen.setdefault(c, []).append(line)
-    parts = [f"「{c}」(U+{ord(c):04X}、{ls[0]}行目{'ほか' + str(len(ls) - 1) + 'か所' if len(ls) > 1 else ''})"
+    parts = [f"「{c}」({_code(c)}、{ls[0]}行目{'ほか' + str(len(ls) - 1) + 'か所' if len(ls) > 1 else ''})"
              for c, ls in list(seen.items())[:8]]
     return "、".join(parts) + (" ほか" if len(seen) > 8 else "")
+
+
+def _code(s):
+    return "+".join(f"U+{ord(c):04X}" for c in s)
+
+
+def _kind(s):
+    if _PRIVATE.search(s):
+        return "外字"
+    o = ord(s[0])
+    if 0x1F000 <= o <= 0x1FAFF or 0x2600 <= o <= 0x27BF or o == 0x200D:
+        return "絵文字"
+    return "異体字" if re.search(f"[{_VS}]", s) else "そのほか"
+
+
+def encode_file(job, name, text, codec, on_error="geta", hint=""):
+    """encode_text をして、置き換えや失われた文字を job に知らせる。on_error が stop で失われる文字があれば None を返す。"""
+    data, swapped, lost = encode_text(text, codec, on_error)
+    if lost:
+        job.lose(LABEL[codec], [dict(file=name, line=n, char=c, code=_code(c), kind=_kind(c), to=None if on_error == "stop" else new) for n, c, new in lost])
+        what = describe_lost(lost)
+        if on_error == "stop":
+            job.warn(f"{name}: {LABEL[codec]}にない文字があるため、変換していません: {what}")
+            return None
+        job.shown = lambda s: encode_text(s, codec, on_error)[0].decode(codec)
+        job.warn(f"{name}: {LABEL[codec]}にない文字を{'〓などに' if on_error == 'geta' else ''}置き換えました: {what}{hint}")
+    if swapped:
+        job.warn(f"{name}: 「～」「－」など、見た目が同じ別の文字に{swapped}か所置き換えました。")
+    kept = _PRIVATE.findall(data.decode(codec)) if _PRIVATE.search(text) else []
+    if kept:
+        job.warn(f"{name}: 外字が{len(kept)}か所あります。外字を登録したPC以外では、違う字や空白に見えることがあります。渡す先で確かめてください。")
+    return data
 
 
 def read_csv(path):
@@ -148,11 +214,7 @@ def write_csv(job, name, header, rows, codec="utf-8-sig", delimiter=",", newline
     if header:
         w.writerow(header)
     w.writerows(rows)
-    data, swapped, lost = encode_text(buf.getvalue(), codec)
-    if swapped:
-        job.warn(f"{name}: 「～」「－」など、見た目が同じ別の文字に{swapped}か所置き換えました。")
-    if lost:
-        job.warn(f"{name}: {LABEL[codec]}にない文字を〓に置き換えました: {describe_lost(lost)}。残したいときはUTF-8を選んでください。")
+    data = encode_file(job, name, buf.getvalue(), codec, hint="。残したいときはUTF-8を選んでください。")
     p = job.out(name)
     p.write_bytes(data)
     return p
