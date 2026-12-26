@@ -18,6 +18,7 @@ LABEL = {"utf-8-sig": "UTF-8(BOM付き)", "utf-8": "UTF-8", "cp932": "Shift_JIS"
          "iso2022_jp": "JIS", "utf-16": "UTF-16", "utf-16-le": "UTF-16LE", "utf-16-be": "UTF-16BE", "ascii": "ASCII"}
 
 # Unicodeの似た文字違いでShift_JIS等に変換できないものは、見た目が同じ文字へ寄せる
+csv.field_size_limit(1 << 30)          # 既定の13万文字では、長い備考欄で止まる
 _NEAR = {"cp932": {"\u301c": "\uff5e", "\u2212": "\uff0d", "\u2014": "\u2015", "\u2016": "\u2225",
                    "\u00a2": "\uffe0", "\u00a3": "\uffe1", "\u00ac": "\uffe2", "\u00a0": " ", "\u00a5": "\uffe5"}}
 _NEAR["euc_jp"] = _NEAR["iso2022_jp"] = {"\uff5e": "\u301c", "\uff0d": "\u2212", "\u2015": "\u2014",
@@ -124,9 +125,26 @@ def describe_lost(lost):
     return "、".join(parts) + (" ほか" if len(seen) > 8 else "")
 
 
-def write_csv(job, name, header, rows, codec="utf-8-sig", delimiter=","):
+def read_csv(path):
+    """(行のリスト, 文字コード, 文字コードが確かか, 区切り, 改行)。読めなければ UserError。空の行は除く。"""
+    data = path.read_bytes()
+    codec, sure = detect(data)
+    if codec is None:
+        raise UserError(f"{path.name}: 文字コードを判定できません。テキストではないか、途中で壊れています。")
+    text = data.decode("utf-8-sig" if codec == "utf-8" else codec).lstrip("\ufeff")
+    head = text[:text.find("\n")] if "\n" in text else text
+    delimiter = "\t" if path.suffix.lower() == ".tsv" else max(",\t;", key=head.count)
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
+    try:
+        rows = [r for r in reader if r]
+    except csv.Error:
+        raise UserError(f"{path.name}: {reader.line_num}行目付近の「\"」の対応が正しくないため、読めません。")
+    return rows, codec, sure, delimiter, "\r\n" if "\r\n" in text else "\n"
+
+
+def write_csv(job, name, header, rows, codec="utf-8-sig", delimiter=",", newline="\r\n"):
     buf = io.StringIO()
-    w = csv.writer(buf, delimiter=delimiter, lineterminator="\r\n")
+    w = csv.writer(buf, delimiter=delimiter, lineterminator=newline)
     if header:
         w.writerow(header)
     w.writerows(rows)

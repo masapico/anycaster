@@ -99,19 +99,131 @@ def load(path):
     return out
 
 
+def extract(job, f, s, opts, manual):
+    """load() の1シートから (見出し or None, 行のリスト) を取り出す。表がなければ None。"""
+    title, hid, cells, merges, hrows, hcols, raw = s
+    where = f"{f.name}「{title}」"
+    if not cells:
+        return None
+    if hid and not opts["hidden"]:
+        job.warn(f"{where}: 非表示のシートなので含めていません。")
+        return None
+    hidden_used = (hrows & {r for r, _ in cells}, hcols & {c for _, c in cells})
+    if opts["hidden"]:
+        if hid or any(hidden_used):
+            job.warn(f"{where}: 画面では見えない" + ("シート" if hid else "行や列") + "も含めました。渡してよい内容か確かめてください。")
+    else:
+        if any(hidden_used):
+            job.warn(f"{where}: 非表示の{len(hidden_used[0])}行、{len(hidden_used[1])}列を除きました。")
+        cells = {k: v for k, v in cells.items() if k[0] not in hrows and k[1] not in hcols}
+    if raw:
+        job.warn(f"{where}: 計算結果が保存されていない式が{raw}か所あり、空欄になっています。Excelで開いて保存し直してから出してください。")
+    err = sum(1 for v in cells.values() if re.fullmatch(r"#(N/A|REF!|VALUE!|DIV/0!|NAME\?|NUM!|NULL!)", v))
+    if err:
+        job.warn(f"{where}: #N/A などのエラー値が{err}か所あります。そのまま残しました。")
+
+    def clean(v):
+        if opts["narrow"]:
+            v = re.sub(r"[！-～]", lambda m: chr(ord(m[0]) - 0xFEE0), v)
+        return re.sub(r"\s*[\r\n]+\s*", " ", v).strip(" \t\u3000\u00a0") if opts["trim"] else v
+    cells = {k: x for k, v in cells.items() if (x := clean(v)) != ""}
+    if not cells:
+        return None
+    full = dict(cells)
+    for r1, c1, r2, c2 in merges:
+        if (r1, c1) in cells and (r2 - r1 + 1) * (c2 - c1 + 1) <= 200000:
+            for r in range(r1, r2 + 1):
+                for c in range(c1, c2 + 1):
+                    if opts["hidden"] or (r not in hrows and c not in hcols):
+                        full[r, c] = cells[r1, c1]
+    by_row = {}
+    for (r, c), v in full.items():
+        by_row.setdefault(r, {})[c] = v
+    c_lo, c_hi = min(c for _, c in cells), max(c for _, c in cells)
+    rows = sorted(by_row)
+
+    # 見出しの位置
+    if manual:
+        h1, h2 = int(manual[1]) - 1, int(manual[2] or manual[1]) - 1
+        if h1 >= 0 and h1 not in by_row:
+            job.warn(f"{where}: 指定された{h1 + 1}行目が空のため、見出しを自動で探しました。")
+            h1 = h2 = None
+    else:
+        h1 = h2 = None
+    if h1 is None:
+        h1, h2 = find_header(by_row, rows, merges, cells)
+    if h1 >= 0:
+        top = [r for r in rows if r < h1]
+        if top:
+            txt = " / ".join(" ".join(dict.fromkeys(by_row[r].values())) for r in top)
+            job.warn(f"{where}: 見出し({h1 + 1}行目)より上の{len(top)}行は表に入れていません: 「{txt[:80]}」")
+    use = full if opts["fill"] else cells
+    body_from = h2 + 1 if h1 >= 0 else rows[0]
+    cols = list(range(c_lo, c_hi + 1))
+    if not opts["hidden"]:
+        cols = [c for c in cols if c not in hcols]
+    if opts["blank"]:
+        alive = {c for r, c in full if r >= (h1 if h1 >= 0 else 0)}
+        cols = [c for c in cols if c in alive]
+    header = None
+    if h1 >= 0:
+        header, seen = [], {}
+        for n, c in enumerate(cols):
+            parts = list(dict.fromkeys(v for r in range(h1, h2 + 1) if (v := full.get((r, c)))))
+            name = "_".join(parts).replace("\n", " ") or f"列{n + 1}"
+            seen[name] = seen.get(name, 0) + 1
+            header.append(name if seen[name] == 1 else f"{name}_{seen[name]}")
+    last = max(r for r, _ in cells)
+    rng = [r for r in rows if r >= body_from] if opts["blank"] else [r for r in range(body_from, last + 1) if opts["hidden"] or r not in hrows]
+    table = [[use.get((r, c), "") for c in cols] for r in rng]
+    if opts["blank"]:
+        table = [r for r in table if any(r)]
+    tot = [r for r in table if any(re.fullmatch(r"(小|総|合)\s*計|合計.*", v) for v in r[:3])]
+    if tot:
+        job.warn(f"{where}: 「合計」などの行が{len(tot)}行あります。集計に使うときは二重に数えないよう注意してください。")
+    return header, table
+
+
+def find_header(by_row, rows, merges, cells):
+    """横幅の6割以上が埋まり、実際のセルも半分以上ある最初の行を見出しとみなす。結合があれば段数を広げる。"""
+    width = median(len(by_row[r]) for r in rows[:300])
+    width = max(width, 2)
+    h = None
+    for r in rows[:40]:
+        v = by_row[r]
+        own = sum(1 for c in v if (r, c) in cells)          # 結合で広げた分を除いた実際のセル数
+        if len(v) >= width * 0.6 and own >= max(2, math.ceil(width * 0.5)):
+            h = r
+            break
+    if h is None:
+        return -1, -1
+    span = lambda r: [m for m in merges if m[0] <= r <= m[2] and (m[0], m[1]) in cells]
+    group = lambda r: [m for m in span(r) if m[3] > m[1] and m[3] - m[1] + 1 <= width * 0.5]
+    lo = hi = h
+    while lo - 1 in by_row and len(group(lo - 1)) >= 2:      # 上の段に小分けの見出しがある
+        lo -= 1
+    for m in span(h):                                        # 縦に結合された見出し
+        if m[2] > m[0]:
+            lo, hi = min(lo, m[0]), max(hi, m[2]) if m[2] - m[0] <= 3 else hi
+    if hi == h and group(h) and h + 1 in by_row and len(group(h)) >= 1:
+        hi = h + 1
+    return lo, hi
+
+
 @register
 class ExcelCsv(Tool):
     id = "excel"
     name = "ExcelをきれいなCSVにする"
     short = "ExcelをCSVに"
+    group = "表とデータ"
     summary = "結合セル、2段の見出し、表の上のタイトル、空の行や列を整理し、1行1件のCSVにします。"
     accept = (".xlsx", ".xlsm", ".xls")
     fields = (
         field("encoding", "CSVの文字コード", "select", "utf-8-sig", ENCODINGS[:3]),
         field("header", "見出しの行", "text", "", help="空欄なら自動で探します。違っていたら「3」や、2段なら「3-4」のように行番号を入れてください。「0」は見出しなしです。"),
-        field("fill", "結合セルの値を、結合していた全部のセルに入れる", "bool", True),
-        field("blank", "空の行と列を取り除く", "bool", True),
-        field("trim", "前後の空白と、セルの中の改行を取り除く", "bool", True),
+        field("fill", "結合セルの値を、結合していた全部のセルに入れる", "bool", True, advanced=True),
+        field("blank", "空の行と列を取り除く", "bool", True, advanced=True),
+        field("trim", "前後の空白と、セルの中の改行を取り除く", "bool", True, advanced=True),
         field("narrow", "全角の英数字を半角にする", "bool", False),
         field("hidden", "非表示のシート、行、列も含める", "bool", True),
     )
@@ -130,122 +242,17 @@ class ExcelCsv(Tool):
                 continue
             many = sum(1 for s in sheets if s[2]) > 1
             for s in sheets:
-                made += self.sheet(job, f, s, many, opts, m)
+                got = extract(job, f, s, opts, m)
+                if not got:
+                    continue
+                header, table = got
+                name = f"{f.stem}_{s[0]}.csv" if many else f"{f.stem}.csv"
+                write_csv(job, name, header, table, opts["encoding"])
+                warn_formula(job, name, table)
+                if job.preview is None:
+                    job.preview = preview(header, table)
+                made += 1
         if not made:
             raise UserError("CSVにできる表がありませんでした。" + (job.warnings[0] if job.warnings else ""))
         job.summary = f"{len(files)}ファイルから{made}個のCSVを作りました。"
         job.progress(len(files), len(files))
-
-    def sheet(self, job, f, s, many, opts, manual):
-        title, hid, cells, merges, hrows, hcols, raw = s
-        where = f"{f.name}「{title}」"
-        if not cells:
-            return 0
-        if hid and not opts["hidden"]:
-            job.warn(f"{where}: 非表示のシートなので含めていません。")
-            return 0
-        hidden_used = (hrows & {r for r, _ in cells}, hcols & {c for _, c in cells})
-        if opts["hidden"]:
-            if hid or any(hidden_used):
-                job.warn(f"{where}: 画面では見えない" + ("シート" if hid else "行や列") + "も含めました。渡してよい内容か確かめてください。")
-        else:
-            if any(hidden_used):
-                job.warn(f"{where}: 非表示の{len(hidden_used[0])}行、{len(hidden_used[1])}列を除きました。")
-            cells = {k: v for k, v in cells.items() if k[0] not in hrows and k[1] not in hcols}
-        if raw:
-            job.warn(f"{where}: 計算結果が保存されていない式が{raw}か所あり、空欄になっています。Excelで開いて保存し直してから出してください。")
-        err = sum(1 for v in cells.values() if re.fullmatch(r"#(N/A|REF!|VALUE!|DIV/0!|NAME\?|NUM!|NULL!)", v))
-        if err:
-            job.warn(f"{where}: #N/A などのエラー値が{err}か所あります。そのまま残しました。")
-
-        def clean(v):
-            if opts["narrow"]:
-                v = re.sub(r"[！-～]", lambda m: chr(ord(m[0]) - 0xFEE0), v)
-            return re.sub(r"\s*[\r\n]+\s*", " ", v).strip(" \t\u3000\u00a0") if opts["trim"] else v
-        cells = {k: x for k, v in cells.items() if (x := clean(v)) != ""}
-        if not cells:
-            return 0
-        full = dict(cells)
-        for r1, c1, r2, c2 in merges:
-            if (r1, c1) in cells and (r2 - r1 + 1) * (c2 - c1 + 1) <= 200000:
-                for r in range(r1, r2 + 1):
-                    for c in range(c1, c2 + 1):
-                        if opts["hidden"] or (r not in hrows and c not in hcols):
-                            full[r, c] = cells[r1, c1]
-        by_row = {}
-        for (r, c), v in full.items():
-            by_row.setdefault(r, {})[c] = v
-        c_lo, c_hi = min(c for _, c in cells), max(c for _, c in cells)
-        rows = sorted(by_row)
-
-        # 見出しの位置
-        if manual:
-            h1, h2 = int(manual[1]) - 1, int(manual[2] or manual[1]) - 1
-            if h1 >= 0 and h1 not in by_row:
-                job.warn(f"{where}: 指定された{h1 + 1}行目が空のため、見出しを自動で探しました。")
-                h1 = h2 = None
-        else:
-            h1 = h2 = None
-        if h1 is None:
-            h1, h2 = self.find_header(by_row, rows, merges, cells)
-        if h1 >= 0:
-            top = [r for r in rows if r < h1]
-            if top:
-                txt = " / ".join(" ".join(dict.fromkeys(by_row[r].values())) for r in top)
-                job.warn(f"{where}: 見出し({h1 + 1}行目)より上の{len(top)}行は表に入れていません: 「{txt[:80]}」")
-        use = full if opts["fill"] else cells
-        body_from = h2 + 1 if h1 >= 0 else rows[0]
-        cols = list(range(c_lo, c_hi + 1))
-        if not opts["hidden"]:
-            cols = [c for c in cols if c not in hcols]
-        if opts["blank"]:
-            alive = {c for r, c in full if r >= (h1 if h1 >= 0 else 0)}
-            cols = [c for c in cols if c in alive]
-        header = None
-        if h1 >= 0:
-            header, seen = [], {}
-            for n, c in enumerate(cols):
-                parts = list(dict.fromkeys(v for r in range(h1, h2 + 1) if (v := full.get((r, c)))))
-                name = "_".join(parts).replace("\n", " ") or f"列{n + 1}"
-                seen[name] = seen.get(name, 0) + 1
-                header.append(name if seen[name] == 1 else f"{name}_{seen[name]}")
-        last = max(r for r, _ in cells)
-        rng = [r for r in rows if r >= body_from] if opts["blank"] else [r for r in range(body_from, last + 1) if opts["hidden"] or r not in hrows]
-        table = [[use.get((r, c), "") for c in cols] for r in rng]
-        if opts["blank"]:
-            table = [r for r in table if any(r)]
-        tot = [r for r in table if any(re.fullmatch(r"(小|総|合)\s*計|合計.*", v) for v in r[:3])]
-        if tot:
-            job.warn(f"{where}: 「合計」などの行が{len(tot)}行あります。集計に使うときは二重に数えないよう注意してください。")
-        name = f"{f.stem}_{title}.csv" if many else f"{f.stem}.csv"
-        write_csv(job, name, header, table, opts["encoding"])
-        warn_formula(job, name, table)
-        if job.preview is None:
-            job.preview = preview(header, table)
-        return 1
-
-    @staticmethod
-    def find_header(by_row, rows, merges, cells):
-        """横幅の6割以上が埋まり、実際のセルも半分以上ある最初の行を見出しとみなす。結合があれば段数を広げる。"""
-        width = median(len(by_row[r]) for r in rows[:300])
-        width = max(width, 2)
-        h = None
-        for r in rows[:40]:
-            v = by_row[r]
-            own = sum(1 for c in v if (r, c) in cells)          # 結合で広げた分を除いた実際のセル数
-            if len(v) >= width * 0.6 and own >= max(2, math.ceil(width * 0.5)):
-                h = r
-                break
-        if h is None:
-            return -1, -1
-        span = lambda r: [m for m in merges if m[0] <= r <= m[2] and (m[0], m[1]) in cells]
-        group = lambda r: [m for m in span(r) if m[3] > m[1] and m[3] - m[1] + 1 <= width * 0.5]
-        lo = hi = h
-        while lo - 1 in by_row and len(group(lo - 1)) >= 2:      # 上の段に小分けの見出しがある
-            lo -= 1
-        for m in span(h):                                        # 縦に結合された見出し
-            if m[2] > m[0]:
-                lo, hi = min(lo, m[0]), max(hi, m[2]) if m[2] - m[0] <= 3 else hi
-        if hi == h and group(h) and h + 1 in by_row and len(group(h)) >= 1:
-            hi = h + 1
-        return lo, hi

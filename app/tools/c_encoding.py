@@ -14,6 +14,7 @@ class Encoding(Tool):
     id = "encoding"
     name = "文字コードの変換"
     short = "文字コード"
+    group = "文字"
     summary = "テキスト、CSV、XMLなどの文字コードと改行をそろえます。元の文字コードは自動で判定します。"
     accept = (".txt", ".csv", ".tsv", ".xml", ".html", ".htm", ".json", ".log", ".md", ".ini", ".cfg", ".conf", ".sql", ".yaml", ".yml",
               ".css", ".js", ".py", ".java", ".c", ".h", ".cpp", ".cs", ".vb", ".bas", ".cls", ".vbs", ".bat", ".ps1", ".sh", ".dat", ".prn")
@@ -22,8 +23,8 @@ class Encoding(Tool):
         field("from", "元の文字コード", "select", "auto", [("auto", "自動で判定")] + [(v, LABEL[v]) for v, _ in ENCODINGS if v != "utf-8-sig"]),
         field("newline", "改行", "select", "keep", [("keep", "変えない"), ("crlf", "CRLF(Windows)"), ("lf", "LF(Linux、Mac)")]),
         field("missing", "変換先にない文字があったら", "select", "stop", [("stop", "そのファイルは変換しない"), ("geta", "〓に置き換える"), ("ref", "&#x…; の形で残す")],
-              help="Shift_JISなどに変換するときだけ関係します。"),
-        field("declare", "XMLとHTMLの文字コード宣言も書き換える", "bool", True),
+              help="Shift_JISなどに変換するときだけ関係します。", when={"to": ["cp932", "euc_jp", "iso2022_jp"]}),
+        field("declare", "XMLとHTMLの文字コード宣言も書き換える", "bool", True, advanced=True),
     )
 
     def run(self, job, files, opts):

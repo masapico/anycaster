@@ -1,0 +1,213 @@
+// 頼む側: ファイル → 変換 → 設定 → 送信
+import { $, bar, btn, el, size, svg, upload } from "./api.js";
+
+const CHEV = '<svg class="dads-select__chevron" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17L3 8L4 7L12 15L20 7L21 8L12 17Z" fill="currentcolor"/></svg>';
+const DISC = '<svg class="dads-disclosure__icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentcolor"/><circle class="dads-disclosure__icon-circle" cx="12" cy="12" r="8" fill="currentcolor"/><path class="dads-disclosure__icon-triangle" d="M17 10H7L12 15L17 10Z" fill="Canvas"/></svg>';
+const SHOWN = 100;              // 一覧に出す件数。フォルダごと入れると1万件になることがある
+
+let tools = [], limits = {}, onsent = () => {};
+let picked = [];                // File の並び。どの変換でも共通
+let cur = null;                 // 選んでいる変換
+let sending = null;             // {percent, abort}
+const vals = {};                // 変換ごとの設定
+
+const ext = name => (/\.[^.]+$/.exec(name.toLowerCase()) || [""])[0];
+const fits = (tool, f) => ext(f.name) === ".zip" || tool.accept.includes(ext(f.name));
+const count = tool => picked.filter(f => fits(tool, f)).length;
+const byName = (a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, "ja", { numeric: true });
+
+/* ---- 設定の記憶。ファイル名と自由に書く欄は、共用のPCに残さないよう保存しない ---- */
+const storeKey = t => "anycaster:opts:" + t.id;
+const defaults = t => Object.fromEntries(t.fields.map(f => [f.name, structuredClone(f.default)]));
+function restore(t) {
+  const v = defaults(t);
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(storeKey(t))) || {}; } catch { /* 読めなければ初期値 */ }
+  for (const f of t.fields) {
+    const x = saved[f.name], known = y => f.options.some(o => o.value === y);
+    if (f.type === "bool" ? typeof x === "boolean" : f.type === "select" ? known(x) : f.type === "checks" && Array.isArray(x) && x.every(known)) v[f.name] = x;
+  }
+  return v;
+}
+function remember(t) {
+  try { localStorage.setItem(storeKey(t), JSON.stringify(Object.fromEntries(t.fields.filter(f => f.type !== "text").map(f => [f.name, vals[t.id][f.name]])))); } catch { /* 保存できなくても使える */ }
+}
+const visible = (f, v) => !f.when || Object.entries(f.when).every(([k, want]) => [v[k]].flat().some(x => want.includes(x)));
+
+/* ---- 1. ファイル ---- */
+function add(list) {
+  const all = [...list].sort(byName), good = all.filter(f => ext(f.name) === ".zip" || tools.some(t => fits(t, f)));
+  picked = [...picked, ...good];
+  const usable = tools.filter(t => !t.unavailable && count(t));
+  if (picked.length && (!cur || !count(cur))) choose(usable.length === 1 ? usable[0] : null);
+  render(all.length > good.length ? `扱えない形式の${all.length - good.length}件は加えていません。` : "");
+}
+
+function change(fn, key) {      // 並べ替えや削除のあとも、キーボードの位置を保つ
+  fn();
+  render();
+  const keys = [key, key?.replace(/^(up|down)/, m => m === "up" ? "down" : "up"), key?.replace(/\d+$/, n => Math.max(n - 1, 0))];
+  const next = keys.map(k => k && document.querySelector(`#files [data-key="${k}"]:not(:disabled)`)).find(Boolean);
+  (next || $("#files button")).focus();
+}
+const swap = (i, j) => { [picked[i], picked[j]] = [picked[j], picked[i]]; };
+
+function renderFiles(msg) {
+  const busy = !!sending;
+  const pick = el("input", { type: "file", multiple: true, hidden: true, onchange(e) { add(e.target.files); } });
+  const dir = el("input", { type: "file", hidden: true, onchange(e) { add(e.target.files); } });
+  dir.webkitdirectory = true;
+  const drop = el("div", {
+    className: "dads-file-upload__drop-area",
+    ondragover(e) { e.preventDefault(); drop.dataset.dragover = "true"; },
+    ondragleave() { delete drop.dataset.dragover; },
+    ondrop(e) { e.preventDefault(); delete drop.dataset.dragover; if (!busy) add(e.dataTransfer.files); },
+  }, el("div", { className: "dads-file-upload__button-area" },
+    el("div", { className: "pickers" },
+      btn("ファイルを選択", "outline", "md", () => pick.click(), { disabled: busy, key: "pick" }),
+      btn("フォルダを選択", "outline", "md", () => dir.click(), { disabled: busy })),
+    el("span", {}, "または、ここにドラッグ&ドロップ。ZIPにまとめたものも使えます。")), pick, dir);
+
+  const total = picked.reduce((a, f) => a + f.size, 0);
+  const list = !picked.length ? null : el("div", { className: "picked" },
+    el("div", { className: "picked__top" },
+      el("span", {}, el("b", {}, `${picked.length}件`), `(${size(total)})`),
+      el("span", { className: "picked__acts" },
+        picked.length > 1 ? btn("名前の順に並べる", "text", "xs", () => change(() => picked.sort(byName), "sort"), { disabled: busy, key: "sort" }) : null,
+        btn("すべて外す", "text", "xs", () => change(() => { picked = []; }, "pick"), { disabled: busy }))),
+    el("ol", { className: "picked__list" }, ...picked.slice(0, SHOWN).map((f, i) => {
+      const off = cur && !fits(cur, f);
+      return el("li", off ? { className: "off" } : {},
+        el("span", { className: "picked__name" }, f.name, el("small", {}, ` ${size(f.size)}${off ? " この変換では使いません" : ""}`)),
+        picked.length > 1 ? btn("↑", "text", "xs", () => change(() => swap(i, i - 1), "up" + (i - 1)), { disabled: busy || !i, aria: `${f.name}を前へ`, key: "up" + i }) : null,
+        picked.length > 1 ? btn("↓", "text", "xs", () => change(() => swap(i, i + 1), "down" + (i + 1)), { disabled: busy || i === picked.length - 1, aria: `${f.name}を後ろへ`, key: "down" + i }) : null,
+        btn("外す", "text", "xs", () => change(() => picked.splice(i, 1), "del" + i), { disabled: busy, aria: `${f.name}を外す`, key: "del" + i }));
+    })),
+    picked.length > SHOWN ? el("p", { className: "note" }, `ほか${picked.length - SHOWN}件`) : null);
+  $("#files").replaceChildren(el("div", { className: "dads-file-upload" }, drop), ...(list ? [list] : []),
+    ...(msg ? [el("p", { className: "err", role: "alert" }, msg)] : []));
+}
+
+/* ---- 2. 変換 ---- */
+function choose(t) {
+  cur = t;
+  if (t) vals[t.id] ??= restore(t);
+}
+function card(t) {
+  const n = count(t), why = t.unavailable || (picked.length && !n ? "入れたファイルの形式には使えません" : "");
+  const part = !why && picked.length && n < picked.length ? `${picked.length}件のうち${n}件に使えます` : "";
+  const kinds = t.accept.map(x => x.slice(1)), id = "d_" + t.id;
+  return el("label", { className: "card" + (why ? " card--off" : "") },
+    el("input", { type: "radio", name: "tool", value: t.id, checked: t === cur, disabled: !!why || !!sending, "aria-describedby": id, onchange() { choose(t); render(); document.querySelector(`#tools input[value="${t.id}"]`).focus(); } }),
+    el("span", { className: "card__body" }, el("b", {}, t.name),
+      el("span", { className: "card__sum", id }, why || part || t.summary, el("small", {}, kinds.slice(0, 6).join("、") + (kinds.length > 6 ? " など" : "")))));
+}
+function renderTools() {
+  const box = (title, list) => list.length ? el("fieldset", { className: "group" }, el("legend", {}, title), el("div", { className: "cards" }, ...list.map(card))) : null;
+  let out;
+  if (picked.length) {
+    const can = tools.filter(t => !t.unavailable && count(t)), rest = tools.filter(t => !can.includes(t));
+    out = [box("入れたファイルに使える変換", can), rest.length ? el("details", { className: "dads-disclosure", open: !can.length }, el("summary", { className: "dads-disclosure__summary" }, svg(DISC), `入れたファイルには使えない変換 ${rest.length}件`), box("使えない変換", rest)) : null];
+  } else {
+    out = [...new Set(tools.map(t => t.group))].map(g => box(g, tools.filter(t => t.group === g)));
+  }
+  $("#tools").replaceChildren(...out.filter(Boolean));
+}
+
+/* ---- 3. 設定 ---- */
+const check = (label, checked, onchange, help) => el("label", { className: "dads-checkbox", "data-size": "sm" },
+  el("span", { className: "dads-checkbox__checkbox" }, el("input", { className: "dads-checkbox__input", type: "checkbox", checked, onchange, "aria-describedby": help })),
+  el("span", { className: "dads-checkbox__label" }, label));
+
+function input(f, v, changed) {
+  const id = "f_" + f.name, help = f.help ? "h_" + f.name : null;
+  const note = help ? el("p", { className: "dads-form-control-label__support-text", id: help }, f.help) : null;
+  if (f.type === "bool") return el("div", { className: "bool" }, check(f.label, v[f.name], e => { v[f.name] = e.target.checked; changed(); }, help), note);
+  if (f.type === "checks") {
+    const boxes = f.options.map(o => check(o.label, v[f.name].includes(o.value), e => {
+      v[f.name] = e.target.checked ? [...v[f.name], o.value] : v[f.name].filter(x => x !== o.value);
+      changed();
+    }));
+    return el("fieldset", { className: "dads-form-control-label", "data-size": "md" },
+      el("legend", { className: "dads-form-control-label__legend" }, el("span", { className: "dads-form-control-label__label" }, f.label)), note,
+      el("div", { className: "dads-form-control-label__field checks" }, ...boxes));
+  }
+  let c;
+  if (f.type === "select") {
+    const s = el("select", { id, className: "dads-select__select", "data-size": "md", "aria-describedby": help, onchange(e) { v[f.name] = e.target.value; changed(); } }, ...f.options.map(o => el("option", { value: o.value }, o.label)));
+    s.value = v[f.name];
+    c = el("span", { className: "dads-select" }, el("span", { className: "dads-select__control" }, s, svg(CHEV)));
+  } else {
+    c = el("span", { className: "dads-input-text" }, el("input", { id, className: "dads-input-text__input", "data-size": "md", type: "text", value: v[f.name], maxLength: 200, autocomplete: "off", "aria-describedby": help, oninput(e) { v[f.name] = e.target.value; } }));
+  }
+  return el("div", { className: "dads-form-control-label", "data-size": "md" }, el("label", { className: "dads-form-control-label__label", htmlFor: id }, f.label), note, el("div", { className: "dads-form-control-label__field" }, c));
+}
+
+let drawnFor = null;            // 設定欄は、変換を替えたときだけ作り直す(入力中の位置を失わないため)
+function renderOpts(force) {
+  $("#step3").hidden = !cur;
+  if (cur === drawnFor && !force) return;
+  drawnFor = cur;
+  if (!cur) return;
+  const t = cur, v = vals[t.id], rows = [];
+  const show = () => { rows.forEach(([f, e]) => { e.hidden = !visible(f, v); }); if (more) more.hidden = rows.every(([f, e]) => !f.advanced || e.hidden); };
+  const changed = () => { remember(t); show(); };
+  const make = f => { const e = input(f, v, changed); rows.push([f, e]); return e; };
+  const plain = t.fields.filter(f => !f.advanced).map(make), deep = t.fields.filter(f => f.advanced).map(make);
+  const more = deep.length ? el("details", { className: "dads-disclosure" }, el("summary", { className: "dads-disclosure__summary" }, svg(DISC), "詳しい設定"), el("div", { className: "fields" }, ...deep)) : null;
+  show();
+  $("#opts").replaceChildren(el("div", { className: "opts__top" }, el("h3", { className: "dads-u-std-18B-160" }, t.name),
+    btn("初期値に戻す", "text", "xs", () => {
+      vals[t.id] = defaults(t);
+      try { localStorage.removeItem(storeKey(t)); } catch { /* 保存していないだけ */ }
+      renderOpts(true);
+      $("#opts button").focus();
+    })), el("p", { className: "note" }, t.summary), el("div", { className: "fields" }, ...plain), ...(more ? [more] : []));
+}
+
+/* ---- 送信 ---- */
+function renderGo(msg = "") {
+  if (sending) {
+    const p = sending.percent;
+    $("#go").replaceChildren(bar(p, "送信の進み具合"), el("p", {}, p < 100 ? `送信中 ${p}%` : "サーバーが受け付けています"), btn("送信をやめる", "outline", "md", () => sending.abort()));
+    return;
+  }
+  const total = picked.reduce((a, f) => a + f.size, 0);
+  const over = total > limits.mb * 1048576 ? `合計${size(total)}あります。1回に出せるのは${limits.mb}MBまでです。` : picked.length > limits.files ? `${picked.length}件あります。1回に出せるのは${limits.files}件までです。` : "";
+  const need = !picked.length ? "ファイルを指定すると変換できます。" : !cur ? "変換を選んでください。" : "";
+  $("#go").replaceChildren(btn("変換する", "solid-fill", "lg", send, { disabled: !!need || !!over }), ...(need && !msg ? [el("p", { className: "note" }, need)] : []),
+    ...(over || msg ? [el("p", { className: "err", role: "alert" }, over || msg)] : []));
+}
+
+async function send() {
+  const t = cur, v = vals[t.id], files = picked.filter(f => fits(t, f)), d = new FormData();
+  d.append("tool", t.id);
+  d.append("options", JSON.stringify(Object.fromEntries(t.fields.filter(f => visible(f, v)).map(f => [f.name, v[f.name]]))));
+  files.forEach(f => d.append("files", f, f.name));
+  const up = upload("/api/jobs", d, p => { if (sending && sending.percent !== p) { sending.percent = p; $("#go p").textContent = p < 100 ? `送信中 ${p}%` : "サーバーが受け付けています"; const b = $("#go [role=progressbar]"); b.setAttribute("aria-valuenow", p); b.firstChild.style.setProperty("--value", p); } });
+  sending = { percent: 0, abort: up.abort };
+  render();
+  let msg = "", done = false;
+  try {
+    done = !!await up.promise;
+    if (done) picked = picked.filter(f => !files.includes(f));
+    if (picked.length && !count(cur)) choose(null);
+  } catch (e) { msg = e.message; }
+  sending = null;
+  render("", msg);
+  onsent(done);
+}
+
+function render(fileMsg = "", sendMsg = "") {
+  renderFiles(fileMsg);
+  renderTools();
+  renderOpts();
+  renderGo(sendMsg);
+}
+
+export function start(data, sent) {
+  tools = data.tools;
+  limits = data.limits;
+  onsent = sent;
+  render();
+}

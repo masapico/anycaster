@@ -1,4 +1,5 @@
-"""python tests/test_all.py で実行。サーバーを起動せずに全機能をHTTP経由と同じ経路で試験する。"""
+"""python tests/test_all.py で実行。サーバーを起動せずに全機能をHTTP経由と同じ経路で試験する。
+後ろに main、new(表データ、PDF、表記)、ocr のどれかを付けると、その部分だけを試験する。"""
 import csv, datetime as dt, io, json, os, sys, tempfile, time, zipfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -33,7 +34,7 @@ def run(c, tool, files, **opts):
 rows = lambda b, e="utf-8-sig": list(csv.reader(io.StringIO(b.decode(e))))
 def sheet(b, n=0): return [[x for x in r] for r in openpyxl.load_workbook(io.BytesIO(b)).worksheets[n].iter_rows(values_only=True)]
 
-with contextlib.redirect_stderr(log), TestClient(app) as c:
+def test_main(c):
     # ---- XML ----
     order = lambda n, items, extra="": f'<?xml version="1.0" encoding="Shift_JIS"?><注文 番号="{n:05}"><顧客><氏名>髙橋㈱①</氏名></顧客>{extra}<明細一覧>{items}</明細一覧></注文>'.encode("cp932")
     it = lambda code, q, more="": f"<明細><品番>{code}</品番><数量>{q}</数量>{more}</明細>"
@@ -105,6 +106,14 @@ with contextlib.redirect_stderr(log), TestClient(app) as c:
     ok(c.get("/api/jobs/xxxx/download").status_code == 404, "知らない受付番号")
     one = [("files", ("極秘の名前.xml", b"<a><b>1</b></a>"))]
     ok(c.post("/api/jobs", data=dict(tool="xml"), files=one, headers={"origin": "http://evil.example"}).status_code == 403, "他サイトからの送信を拒否")
+    import asyncio
+    async def cut():        # 送信の途中で切れた状態を作る
+        said = iter([dict(type="http.request", body=b"--x\r\n", more_body=True), dict(type="http.disconnect")])
+        async def receive(): return next(said, dict(type="http.disconnect"))
+        async def send(m): pass
+        await app(dict(type="http", http_version="1.1", method="POST", path="/api/jobs", raw_path=b"/api/jobs", query_string=b"", root_path="", scheme="http", server=("t", 80), client=("t", 1),
+                       headers=[(b"content-type", b"multipart/form-data; boundary=x"), (b"content-length", b"999")]), receive, send)
+    n = len(core.JOBS); asyncio.run(cut()); ok(len(core.JOBS) == n, "送信を途中でやめても例外にならない")
     # ---- ブラウザごとの分離 ----
     other = TestClient(app); other.get("/api/state")
     ok("httponly" in TestClient(app).get("/api/state").headers["set-cookie"].lower(), "見分け札はスクリプトから読めない")
@@ -138,13 +147,89 @@ with contextlib.redirect_stderr(log), TestClient(app) as c:
     run(c, "excel", [("極秘の名前.xlsx", b"broken")]); ok("BadZipFile" in log.getvalue() and "極秘" not in log.getvalue(), "ログにファイル名が残らない")
     for x in c.get("/api/state").json()["mine"]: c.delete("/api/jobs/" + x["id"])
     core.sweep(); ok([p for p in core.RUN.rglob("*") if p.is_file()] == [], "全部消すと一時フォルダに何も残らない")
-    # ---- OCR ----
-    if c.get("/api/tools").json()["tools"][0]["unavailable"]:
+
+def test_new(c):
+    # ---- 表データ ----
+    src = "番号,長い番号,数\r\n00123,12345678901234567890,1.50\r\n00004,1,2\r\n"
+    j, o = run(c, "table", [("a.csv", src.encode("cp932"))])
+    ok(sheet(o["a.xlsx"])[1] == ["00123", "12345678901234567890", "1.50"], "表 CSV→Excel 先頭0と長い番号が残る")
+    j, x = run(c, "table", [("a.xlsx", o["a.xlsx"])], to="csv"); ok(x["a.csv"].decode("utf-8-sig") == src, "表 Excel→CSV で元に戻る")
+    j, o = run(c, "table", [("a.csv", src.encode())], numbers=True)
+    ok(sheet(o["a.xlsx"])[1] == ["00123", "12345678901234567890", 1.5], "表 数値にしても番号は文字のまま")
+    j, o = run(c, "table", [("a.csv", src.encode())], to="json", numbers=True)
+    ok(json.loads(o["a.json"])[0] == {"番号": "00123", "長い番号": "12345678901234567890", "数": 1.5}, "表 CSV→JSON")
+    big = '[{"id": 12345678901234567890, "x": 0.1000000000000000055, "住所": {"市": "津", "番": [1, 2]}}, {"id": 2, "住所": null, "ok": true}]'
+    j, o = run(c, "table", [("a.json", big.encode())], to="jsonl")
+    ok(o["a.jsonl"].decode().split("\n")[0] == big[1:big.index("}}") + 2], "表 JSON→JSON Lines で桁と入れ子が残る")
+    j, x = run(c, "table", [("a.jsonl", o["a.jsonl"])], to="csv", encoding="utf-8")
+    ok(rows(x["a.csv"]) == [["id", "x", "住所.市", "住所.番", "住所", "ok"], ["12345678901234567890", "0.1000000000000000055", "津", "[1, 2]", "", ""], ["2", "", "", "", "", "true"]], f"表 入れ子を列に開く {rows(x['a.csv'])}")
+    j, o = run(c, "table", [("a.json", big.encode())]); ok(sheet(o["a.xlsx"])[1][0] == "12345678901234567890" and sheet(o["a.xlsx"])[2][0] == 2, "表 JSONの数字は数値、長すぎるものは文字")
+    j, o = run(c, "table", [("a.json", '{"total": 1, "data": [{"a": 1}]}'.encode())], to="tsv"); ok(rows(o["a.tsv"]) == [["a"], ["1"]] and "total" in j["warnings"][0], "表 外側の項目を落としたら知らせる")
+    j, o = run(c, "table", [("b.csv", b"a,b\n1,2\n"), ("a.tsv", b"a\tb\n3,\t4\n")], merge=True)
+    ok(openpyxl.load_workbook(io.BytesIO(o["まとめ.xlsx"])).sheetnames == ["b", "a"] and sheet(o["まとめ.xlsx"], 1)[1] == ["3,", "4"], "表 出した順に1つのExcelへ")
+    j, o = run(c, "table", [("a.csv", b"a,a,\n1,2,3\n")], to="json"); ok(json.loads(o["a.json"]) == [{"a": "1", "a_2": "2", "列3": "3"}], "表 重複や空の見出しで値を失わない")
+    j, _ = run(c, "table", [("a.json", b'[{"a": 1},\n{"a": }]')]); ok("2行目" in j["error"], "表 壊れたJSONの場所を知らせる")
+    j, _ = run(c, "table", [("a.json", b"[" * 100000)]); ok(j["state"] == "error" and "想定外" not in j["error"], "表 深すぎる入れ子")
+    j, _ = run(c, "table", [("a.csv", b'a,b\n1,"2\n3,4\n')]); ok(j["state"] == "error" and "行目" in j["error"], "表 閉じていない引用符で行を飲み込まない")
+    j, o = run(c, "table", [("a.csv", "a,b\n=1+1,x\n".encode())]); ok(openpyxl.load_workbook(io.BytesIO(o["a.xlsx"])).worksheets[0]["A2"].data_type == "s", "表 =始まりが式にならない")
+    # ---- PDF ----
+    import pypdfium2
+    from PIL import Image
+    from reportlab.pdfgen import canvas
+    from app.tools.f_pdf import pick
+    def mk(tag, n):
+        b = io.BytesIO(); cv = canvas.Canvas(b, pagesize=(300, 400))
+        for i in range(n): cv.drawString(50, 200, f"{tag}{i + 1}"); cv.showPage()
+        cv.save(); return b.getvalue()
+    def pg(b):
+        d = pypdfium2.PdfDocument(b); return [d[i].get_textpage().get_text_range().strip() for i in range(len(d))]
+    pic = io.BytesIO(); Image.new("RGBA", (200, 100), (0, 0, 0, 0)).save(pic, "PNG")
+    B, A = mk("B", 2), mk("A", 12)
+    j, o = run(c, "pdf", [("b.pdf", B), ("a.pdf", mk("A", 1)), ("p.png", pic.getvalue())]); ok(pg(o["まとめ.pdf"]) == ["B1", "B2", "A1", ""], "PDF 出した順に結合し、画像も入る")
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w") as q: q.writestr("10.pdf", mk("X", 1)); q.writestr("2.pdf", mk("Y", 1))
+    j, o = run(c, "pdf", [("z.zip", z.getvalue())]); ok(pg(o["まとめ.pdf"]) == ["Y1", "X1"], "PDF ZIPの中は2が10より前")
+    j, o = run(c, "pdf", [("a.pdf", A)], action="split", every="5"); ok({k: len(pg(v)) for k, v in o.items()} == {"a_p01-05.pdf": 5, "a_p06-10.pdf": 5, "a_p11-12.pdf": 2}, "PDF 分割")
+    j, o = run(c, "pdf", [("a.pdf", A)], action="extract", pages="１１－、3,1-2"); ok(pg(o["a_抜き出し.pdf"]) == ["A11", "A12", "A3", "A1", "A2"], "PDF 書いた順に抜き出す(全角も可)")
+    j, _ = run(c, "pdf", [("a.pdf", A)], action="extract", pages="13"); ok("全12ページ" in j["error"], "PDF ないページを知らせる")
+    j, o = run(c, "pdf", [("b.pdf", B)], action="rotate", pages="2"); d = pypdfium2.PdfDocument(o["b_回転.pdf"]); ok([d[0].get_rotation(), d[1].get_rotation()] == [0, 90], "PDF 指定ページだけ回転")
+    j, o = run(c, "pdf", [("b.pdf", B)], action="image", dpi="96", pages="2"); im = Image.open(io.BytesIO(o["b_p2.png"])); ok(len(o) == 1 and im.size == (400, 534), f"PDF 画像にする {im.size}")
+    j, o = run(c, "pdf", [("p.png", pic.getvalue())], action="frompic"); d = pypdfium2.PdfDocument(o["p.pdf"]); ok(min(d[0].render().to_pil().convert("L").getdata()) > 250, "PDF 透明な画像の背景は白")
+    j, o = run(c, "pdf", [("b.pdf", B)], action="text"); ok(o["b.txt"].decode("utf-8-sig") == "B1\r\n\r\nB2", "PDF 文字を取り出す")
+    blank = io.BytesIO(); Image.new("RGB", (100, 100), "white").save(blank, "PDF")
+    j, _ = run(c, "pdf", [("s.pdf", blank.getvalue())], action="text"); ok("文字の読み取り" in j["error"], "PDF 文字がなければOCRを案内")
+    from pypdf import PdfReader, PdfWriter
+    w = PdfWriter(clone_from=PdfReader(io.BytesIO(B))); w.encrypt("x"); e = io.BytesIO(); w.write(e)
+    ok(all("パスワード" in run(c, "pdf", [("e.pdf", e.getvalue())], action=a)[0]["error"] for a in ("merge", "text")), "PDF パスワード付きの案内")
+    ok(pick("2-3", 5, "") == [1, 2] and pick("", 2, "") == [0, 1], "PDF ページ指定")
+    from concurrent.futures import ThreadPoolExecutor
+    from app.pdf import pages
+    p = WORK / "many.pdf"; p.write_bytes(mk("M", 40))
+    with ThreadPoolExecutor(4) as ex: got = list(ex.map(lambda _: sum(1 for _ in pages(p, 72)[1]()), range(8)))
+    p.unlink(); ok(got == [40] * 8, "PDF 同時に描画しても落ちない")
+    # ---- 表記 ----
+    t = "氏名,日付,備考\r\nﾔﾏﾀﾞ　　太郎 ,Ｒ８．１２．２６,①㈱ＡＢＣ～１２\r\n"
+    j, o = run(c, "normalize", [("a.csv", t.encode("cp932"))], date="iso"); ok(o["a.csv"].decode("cp932") == "氏名,日付,備考\r\nヤマダ　太郎,2026-12-26,①㈱ABC～12\r\n", f"表記 半角・カナ・空白・日付。①㈱～と文字コードは変えない {o['a.csv'].decode('cp932')}")
+    def dates(style, *v):
+        j, o = run(c, "normalize", [("d.csv", ("日付\n" + "\n".join(v) + "\n").encode())], date=style); return [r[0] for r in rows(o["d.csv"])][1:], " ".join(j["warnings"])
+    v = ["平成31年4月30日", "令和元年5月1日", "昭和64年1月7日", "平成元年1月8日", "S20.8.15", "2026年1月2日 9:05"]
+    ok(dates("iso", *v)[0] == ["2019-04-30", "2019-05-01", "1989-01-07", "1989-01-08", "1945-08-15", "2026-01-02 9:05"], "表記 和暦→西暦の境目")
+    ok(dates("wareki", "2019-04-30", "2019/5/1", "1989-01-07", "1989-01-08", "1926-12-25", "1912-07-29")[0] == ["平成31年4月30日", "令和元年5月1日", "昭和64年1月7日", "平成元年1月8日", "昭和元年12月25日", "明治45年7月29日"], "表記 西暦→和暦の境目")
+    v = ["01/02/03", "平成31年5月1日", "2026/2/30", "明治5年1月1日", "S1-2-3", "20261226", "192.168.1.1"]
+    got, w = dates("iso", *v); ok(got == v and all(k in w for k in ("順が決められない", "元号の期間", "存在しない", "旧暦")), "表記 決められない日付は変えずに知らせる")
+    j, o = run(c, "normalize", [("a.txt", "　令和8年12月26日に　\n\n同じ\n同じ\n電話03-2026-12-26\n".encode())], date="slash", dup=True); ok(o["a.txt"].decode() == "　2026/12/26に\n\n同じ\n電話03-2026-12-26\n", f"表記 文章の中の日付、字下げ、同じ行 {o['a.txt'].decode()!r}")
+    j, o = run(c, "normalize", [("a.csv", "a,b\n１,２\n1,２\n".encode())], columns="a", dup=True); ok(rows(o["a.csv"]) == [["a", "b"], ["1", "２"]], "表記 選んだ列だけそろえて重複を消す")
+    j, _ = run(c, "normalize", [("a.csv", b"a,b\n1,2\n")], columns="c"); ok("「c」" in j["error"], "表記 ない列を知らせる")
+    for x in c.get("/api/state").json()["mine"]: c.delete("/api/jobs/" + x["id"])
+
+
+def test_ocr(c):
+    if next(t for t in c.get("/api/tools").json()["tools"] if t["id"] == "ocr")["unavailable"]:
         raise SystemExit('NG: NDLOCR-Liteがありません')
     else:
         from PIL import Image, ImageDraw, ImageFont
         import glob
-        fonts = [f for p in ("C:/Windows/Fonts/BIZ-UDMinchoM.ttc", "C:/Windows/Fonts/yumin.ttf", "C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/meiryo.ttc", "C:/Windows/Fonts/msgothic.ttc", "/usr/share/fonts/**/NotoSerifCJK-Regular.ttc", "/System/Library/Fonts/ヒラギノ明朝*") for f in glob.glob(p, recursive=True)]
+        fonts = [f for p in ("C:/Windows/Fonts/BIZ-UDMinchoM.ttc", "C:/Windows/Fonts/yumin.ttf", "C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/meiryo.ttc", "C:/Windows/Fonts/msgothic.ttc", "/usr/share/fonts/**/NotoSerifCJK-Regular.ttc", "/System/Library/Fonts/*明朝*") for f in glob.glob(p, recursive=True)]
         F = ImageFont.truetype(fonts[0], 36)
         im = Image.new("RGB", (1654, 2339), "white"); d = ImageDraw.Draw(im)
         d.text((180, 180), "資材購入の内訳を次のとおり報告します。", font=F, fill=20)
@@ -165,6 +250,10 @@ with contextlib.redirect_stderr(log), TestClient(app) as c:
         for n, pg in (("内訳_検索可.pdf", 1), ("控え_検索可.pdf", 2)):
             doc = pypdfium2.PdfDocument(o[n]); ok(len(doc) == pg and "購入" in doc[pg - 1].get_textpage().get_text_range(), f"OCR {n} が検索できる")
         ok(len(json.loads(o["控え.json"])["pages"]) == 2 and any("壊れ.pdf" in w for w in j["warnings"]), "OCR JSONと壊れたPDFの報告")
+PARTS = dict(main=test_main, new=test_new, ocr=test_ocr)
+with contextlib.redirect_stderr(log), TestClient(app) as client:
+    for part in sys.argv[1:] or PARTS:
+        PARTS[part](client)
 ok(not list(WORK.iterdir()), "止めると一時フォルダごと消える")
 shutil.rmtree(WORK, ignore_errors=True)
 print(f"全{N}項目 合格")

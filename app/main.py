@@ -1,4 +1,4 @@
-"""変換窓口 — 社内向けファイル変換サーバー。"""
+"""AnyCaster — 社内向けファイル変換サーバー。"""
 import json
 import re
 import secrets
@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 from . import config, core
 from . import tools as _tools  # noqa: F401  機能の登録
@@ -25,8 +26,8 @@ async def lifespan(app):
     core.shutdown()
 
 
-# 閉域ではCDNを読めないため、FastAPI標準の /docs は止めてREADMEにAPIを記載
-app = FastAPI(title="変換窓口", docs_url=None, redoc_url=None, lifespan=lifespan)
+# 閉域ではCDNを読めないため、FastAPI標準の /docs は止めてdocs/api.md にAPIを記載
+app = FastAPI(title="AnyCaster", docs_url=None, redoc_url=None, lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -48,6 +49,8 @@ async def guard(request: Request, call_next):
     r.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     if request.url.path.startswith("/api/"):
         r.headers["Cache-Control"] = "no-store"
+    elif request.url.path.startswith("/static/"):     # 入れ替えた後に、古い画面の部品が混ざらないようにする
+        r.headers["Cache-Control"] = "no-cache"
     return r
 
 
@@ -76,7 +79,7 @@ def index():
 @app.get("/api/tools")
 def tools():
     return dict(limits=dict(mb=config.MAX_UPLOAD_MB, files=config.MAX_FILES, keep=config.KEEP_MINUTES),
-                tools=[dict(id=t.id, name=t.name, short=t.short or t.name, summary=t.summary, accept=t.accept, fields=t.fields, unavailable=t.available())
+                tools=[dict(id=t.id, name=t.name, short=t.short or t.name, group=t.group, summary=t.summary, accept=t.accept, fields=t.fields, unavailable=t.available())
                        for t in core.TOOLS.values()])
 
 
@@ -102,7 +105,10 @@ def read_options(tool, raw):
 
 @app.post("/api/jobs", status_code=202)
 async def create(request: Request, response: Response):
-    form = await request.form(max_files=config.MAX_FILES + 1, max_fields=20)
+    try:
+        form = await request.form(max_files=config.MAX_FILES + 1, max_fields=20)
+    except ClientDisconnect:                    # 送信の途中でやめた。異常ではないのでログに出さない
+        raise HTTPException(400, "送信が途中で終わりました。")
     try:
         tool = core.TOOLS.get(str(form.get("tool")))
         if not tool:
@@ -130,6 +136,7 @@ async def create(request: Request, response: Response):
                     dst = core.unique_path(job.inp, name)
                 with open(dst, "wb") as w:
                     shutil.copyfileobj(u.file, w, 1 << 20)
+                job.order.append(dst)
         try:
             await run_in_threadpool(save)
         except OSError:

@@ -1,0 +1,97 @@
+# バッチから使う
+
+Cookieの保存(`-c`)と送信(`-b`)を付けます。付けないと受け取れません。
+
+```
+curl -c c.txt -b c.txt http://サーバー名:8000/api/state
+curl -c c.txt -b c.txt -F tool=xml -F "options={\"format\":\"csv\"}" -F "files=@注文.zip" http://サーバー名:8000/api/jobs
+curl -b c.txt http://サーバー名:8000/api/jobs/受付番号
+curl -b c.txt -o 結果.csv http://サーバー名:8000/api/jobs/受付番号/download
+curl -b c.txt -X DELETE http://サーバー名:8000/api/jobs/受付番号
+```
+
+2行目の応答の `id` が受付番号です。`state` が `done` になったら受け取れます。受け取ったら、最後の行で消してください。
+
+- `files` はくり返して、いくつでも付けられます。PDFの結合などは、付けた順に処理します。ZIPの中身は名前の順です(2 は 10 より前)。
+- 結果が2つ以上あるときの `download` はZIPです。1つずつ受け取るには `/api/jobs/受付番号/files/0` のように、`files` の並びの番号を付けます。
+- `state` は `waiting`、`running`、`done`、`received`、`error`、`cancelled` のどれかです。`error` のときは `error` に理由が、`warnings` に詳しい理由が入ります。
+
+## 変換ごとの指定
+
+`options` に、変えたいものだけをJSONで入れます。最新の一覧は `/api/tools` でも確かめられます。
+
+### `ocr` 画像・PDFの文字読み取り
+
+| 指定 | 内容 | 値(太字が既定) |
+|---|---|---|
+| `formats` | 受け取る形式 | 配列。**`txt`**、**`pdf`**、`xlsx`、`csv`、`md`、`json`、`xml` |
+| `dpi` | PDFの読み取り精細さ | `150`、**`200`**、`300` |
+| `merge` | 複数ファイルのテキストを1つにまとめる(formats が txt のとき) | true / **false** |
+
+### `excel` ExcelをきれいなCSVにする
+
+| 指定 | 内容 | 値(太字が既定) |
+|---|---|---|
+| `encoding` | CSVの文字コード | **`utf-8-sig`**、`utf-8`、`cp932` |
+| `header` | 見出しの行 | 文字列(**空欄**) |
+| `fill` | 結合セルの値を、結合していた全部のセルに入れる | **true** / false |
+| `blank` | 空の行と列を取り除く | **true** / false |
+| `trim` | 前後の空白と、セルの中の改行を取り除く | **true** / false |
+| `narrow` | 全角の英数字を半角にする | true / **false** |
+| `hidden` | 非表示のシート、行、列も含める | **true** / false |
+
+### `table` 表データの形式を変える
+
+| 指定 | 内容 | 値(太字が既定) |
+|---|---|---|
+| `to` | 変換後の形式 | **`xlsx`**、`csv`、`tsv`、`json`、`jsonl` |
+| `encoding` | 文字コード(to が csv / tsv のとき) | **`utf-8-sig`**、`utf-8`、`cp932` |
+| `merge` | 複数のファイルを、1つのExcelのシートにまとめる(to が xlsx のとき) | true / **false** |
+| `numbers` | 数字を数値にする(to が xlsx / json / jsonl のとき) | true / **false** |
+| `header` | 最初の行を見出しとして使う | **true** / false |
+
+### `xml` XMLを表データにまとめる
+
+| 指定 | 内容 | 値(太字が既定) |
+|---|---|---|
+| `format` | 受け取る形式 | **`xlsx`**、`csv`、`both` |
+| `record` | 1行にする要素の名前 | 文字列(**空欄**) |
+| `parents` | 親の項目(伝票番号など)を各行につける | **true** / false |
+| `repeat` | 行の中でくり返す項目 | **`columns`**、`join` |
+| `source` | 元のファイル名の列をつける | **true** / false |
+| `numbers` | 数字を数値にする(Excelのみ)(format が xlsx / both のとき) | true / **false** |
+| `encoding` | CSVの文字コード(format が csv / both のとき) | **`utf-8-sig`**、`utf-8`、`cp932` |
+
+### `encoding` 文字コードの変換
+
+| 指定 | 内容 | 値(太字が既定) |
+|---|---|---|
+| `to` | 変換後の文字コード | `utf-8-sig`、**`utf-8`**、`cp932`、`euc_jp`、`iso2022_jp`、`utf-16` |
+| `from` | 元の文字コード | **`auto`**、`utf-8`、`cp932`、`euc_jp`、`iso2022_jp`、`utf-16` |
+| `newline` | 改行 | **`keep`**、`crlf`、`lf` |
+| `missing` | 変換先にない文字があったら(to が cp932 / euc_jp / iso2022_jp のとき) | **`stop`**、`geta`、`ref` |
+| `declare` | XMLとHTMLの文字コード宣言も書き換える | **true** / false |
+
+### `normalize` 文字と日付の書き方をそろえる
+
+| 指定 | 内容 | 値(太字が既定) |
+|---|---|---|
+| `width` | 全角の英数字 | **`alnum`**、`all`、`keep` |
+| `date` | 日付 | **`keep`**、`iso`、`slash`、`wareki` |
+| `columns` | そろえる列の見出し | 文字列(**空欄**) |
+| `kana` | 半角カナを全角にする | **true** / false |
+| `space` | 前後の空白と、続いた空白を取り除く | **true** / false |
+| `dup` | まったく同じ行を1つにする | true / **false** |
+| `header` | 最初の行は見出しなので変えない | **true** / false |
+| `encoding` | 文字コード | **`keep`**、`utf-8-sig`、`utf-8`、`cp932`、`euc_jp`、`iso2022_jp`、`utf-16` |
+
+### `pdf` PDFをまとめる・分ける・変換する
+
+| 指定 | 内容 | 値(太字が既定) |
+|---|---|---|
+| `action` | すること | **`merge`**、`split`、`extract`、`rotate`、`image`、`frompic`、`text` |
+| `every` | 何ページごとに分けるか(action が split のとき) | 文字列(**1**) |
+| `pages` | ページ(action が extract / rotate / image のとき) | 文字列(**空欄**) |
+| `angle` | 回転(action が rotate のとき) | **`90`**、`180`、`270` |
+| `format` | 画像の形式(action が image のとき) | **`png`**、`jpg` |
+| `dpi` | 画像の精細さ(action が image のとき) | `96`、**`150`**、`300` |

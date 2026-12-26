@@ -1,0 +1,27 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  setup:      # setup を通しで実行する。動作試験もこの中で走る
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: 試験用の日本語フォント
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
+      - name: setup.sh
+        if: runner.os != 'Windows'
+        run: ./setup.sh
+      - name: setup.bat
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: setup.bat < nul

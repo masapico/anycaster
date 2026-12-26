@@ -1,16 +1,23 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>変換窓口</title><link rel="icon" href="data:,">
+<meta name="color-scheme" content="light dark">
+<title>AnyCaster ファイル変換</title><link rel="icon" href="data:,">
+<script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/dads.css"><link rel="stylesheet" href="/static/app.css">
-<script src="/static/app.js" defer></script></head><body>
+<script type="module" src="/static/app.js"></script></head><body>
 <header class="head"><div class="head__in">
-<h1 class="dads-u-std-28B-150">変換窓口</h1>
+<h1 class="dads-u-std-28B-150">AnyCaster <span class="dads-u-std-16N-170">ファイル変換</span></h1>
 <div class="load" id="load" role="status"></div>
+<label class="theme">画面の色 <select id="theme"><option value="auto">自動</option><option value="light">明るい</option><option value="dark">暗い</option></select></label>
 </div></header>
 <div class="wrap">
 <p class="intro" id="intro"></p>
-<main class="dads-tab"><div class="dads-tab__list" role="tablist" aria-label="変換の種類" id="tabs"></div>
-<div class="dads-tab__panels"><section class="dads-tab__panel" id="form" role="tabpanel"></section></div></main>
+<main>
+<section aria-labelledby="h_files"><h2 class="step" id="h_files">1. 変換したいファイル選ぶ</h2><div id="files"></div></section>
+<section aria-labelledby="h_tools"><h2 class="step" id="h_tools" tabindex="-1">2. 変換を選ぶ</h2><div id="tools"></div></section>
+<section aria-labelledby="h_opts" id="step3" hidden><h2 class="step" id="h_opts">3. 設定して変換する</h2><div id="opts"></div></section>
+<div id="go"></div>
+</main>
 <aside><h2 class="dads-u-std-20B-150">あなたの変換</h2><p class="note">このブラウザで頼んだものだけが出ます。ほかの人には見えません。</p><div id="slips"></div><div class="dads-u-visually-hidden" aria-live="polite" id="say"></div></aside>
 </div>
 <footer><p>文字の読み取りには、国立国会図書館の NDLOCR-Lite(CC BY 4.0)を使っています。</p>

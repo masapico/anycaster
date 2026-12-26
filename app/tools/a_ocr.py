@@ -1,5 +1,4 @@
 """画像・PDFの文字読み取り(NDLOCR-Lite)。モデルは初回に1度だけ読み込み、以後は使い回す。"""
-import io
 import json
 import re
 import sys
@@ -8,7 +7,8 @@ from pathlib import Path
 
 from .. import config
 from ..core import Tool, UserError, field, log_error, register
-from ..textio import preview, write_csv, write_xlsx
+from ..pdf import IMAGES, images_to_pdf, jpeg, pages
+from ..textio import write_csv, write_xlsx
 
 SUSPECT = [re.compile(p) for p in (r"\d、\d", r"\d[,，]\d{1,2}(?!\d)", r"\d[.．]\d{3}(?=\s*円)", r"\d[,，]{2,}\d", r"\d[OoОlI|]\d")]
 
@@ -73,54 +73,21 @@ class Ocr(Tool):
     id = "ocr"
     name = "画像・PDFの文字読み取り"
     short = "文字の読み取り"
+    group = "読み取り"
     summary = "スキャンや写真の文字を読み取り、選んだ形式で返します。手書きと縦書きにも対応します。"
-    accept = (".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp", ".jp2")
+    accept = (".pdf", *IMAGES)
     queue = "heavy"
     fields = (
         field("formats", "受け取る形式", "checks", ["txt", "pdf"], [
             ("txt", "テキスト"), ("pdf", "検索できるPDF"), ("xlsx", "Excel(表と本文)"), ("csv", "表だけCSV"),
             ("md", "Markdown"), ("json", "JSON(文字の位置つき)"), ("xml", "XML(文字の位置つき)")]),
         field("dpi", "PDFの読み取り精細さ", "select", "200", [("150", "150dpi(速い)"), ("200", "200dpi(標準)"), ("300", "300dpi(小さい文字向け)")],
-              help="PDFを出したときだけ使います。"),
-        field("merge", "複数ファイルのテキストを1つにまとめる", "bool", False),
+              help="PDFを出したときだけ使います。", advanced=True),
+        field("merge", "複数ファイルのテキストを1つにまとめる", "bool", False, when={"formats": ["txt"]}),
     )
 
     def available(self):
-        return None if (config.NDLOCR_DIR / "src" / "ocr.py").is_file() else "NDLOCR-Liteが未配置です(README「導入」を参照)"
-
-    @staticmethod
-    def pages(path, dpi):
-        """(ページ数, RGB画像を順に返すジェネレーター)"""
-        import numpy as np
-        from PIL import Image, ImageOps, ImageSequence
-        Image.MAX_IMAGE_PIXELS = 120_000_000
-        if path.suffix.lower() == ".pdf":
-            import pypdfium2
-            try:
-                doc = pypdfium2.PdfDocument(str(path))
-            except pypdfium2.PdfiumError:
-                raise UserError(f"{path.name}: PDFを開けません。パスワード付きか、壊れている可能性があります。")
-
-            def gen():
-                try:
-                    for i in range(len(doc)):
-                        page = doc[i]
-                        scale = min(dpi / 72, (60_000_000 / max(page.get_width() * page.get_height(), 1)) ** .5)
-                        yield np.array(page.render(scale=scale).to_pil().convert("RGB"))
-                finally:
-                    doc.close()
-            return len(doc), gen()
-        try:
-            im = Image.open(path)
-            n = getattr(im, "n_frames", 1)
-        except Exception:
-            raise UserError(f"{path.name}: 画像として開けません。")
-
-        def gen():
-            with im:
-                for fr in ImageSequence.Iterator(im):
-                    yield np.array(ImageOps.exif_transpose(fr).convert("RGB"))
-        return n, gen()
+        return None if (config.NDLOCR_DIR / "src" / "ocr.py").is_file() else "NDLOCR-Liteが未配置です(README「はじめ方」を参照)"
 
     def run(self, job, files, opts):
         import numpy as np
@@ -131,7 +98,7 @@ class Ocr(Tool):
         dpi, docs, total = int(opts["dpi"]), [], 0
         for f in files:
             try:
-                n, gen = self.pages(f, dpi)
+                n, gen = pages(f, dpi)
                 docs.append((f, n, gen))
                 total += n
             except UserError as e:
@@ -145,15 +112,14 @@ class Ocr(Tool):
         for f, n, gen in docs:
             stem, results, tables, imgs = f.stem, [], [], []
             try:
-                for i, img in enumerate(gen):
+                for i, pic in enumerate(gen()):
                     job.progress(done, total, f"{f.name} {i + 1}/{n}ページ")
+                    img = np.array(pic)
                     res, tb = eng.page(img, f"{stem}_{i + 1:04}.png", bool({"xlsx", "csv", "md"} & set(fmts)))
                     results.append(res)
                     tables += [(i + 1, k + 1, g) for k, g in enumerate(tb)]
                     if "pdf" in fmts and f.suffix.lower() != ".pdf":
-                        b = io.BytesIO()
-                        Image.fromarray(img).save(b, "JPEG", quality=85)
-                        imgs.append(b)
+                        imgs.append(jpeg(pic))
                     if not res["text"].strip():
                         job.warn(f"{f.name} {i + 1}ページ: 文字が見つかりませんでした。")
                     hits = [l for l in res["text"].split("\n") if any(p.search(l) for p in SUSPECT)]
@@ -202,17 +168,8 @@ class Ocr(Tool):
             if "pdf" in fmts:
                 src = f
                 if imgs:
-                    from reportlab.lib.utils import ImageReader
-                    from reportlab.pdfgen import canvas
                     src = job.dir / "img.pdf"
-                    cv = canvas.Canvas(str(src))
-                    for b, r in zip(imgs, results):
-                        k = 595 / min(r["img_width"], r["img_height"])      # 短辺をA4幅に合わせる
-                        w, h = r["img_width"] * k, r["img_height"] * k
-                        cv.setPageSize((w, h))
-                        cv.drawImage(ImageReader(b), 0, 0, w, h)
-                        cv.showPage()
-                    cv.save()
+                    images_to_pdf(imgs, src)
                 try:
                     eng.ocr.embed_text_layer_pdf(str(src), str(job.out(stem + "_検索可.pdf")), results)
                 except Exception as e:

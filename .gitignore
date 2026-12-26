@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# AnyCaster(setup と実行で作られるもの)
+/work/
+/download/
+/ndlocr-lite/
+/anycaster-portable/
+/anycaster-portable*.zip
+/anycaster-portable*.tar.gz

@@ -1,117 +1,59 @@
 # AnyCaster
 
-データ変換サーバー
+各種のファイル変換サーバーです。ファイルを指定すると、変換して返します。
 
-| 機能 | 入力 | 出力 |
-|---|---|---|
-| 文字の読み取り(NDLOCR-Lite) | PDF、JPEG、PNG、TIFFなど | テキスト、検索できるPDF、Excel、表CSV、Markdown、JSON、XML |
-| XMLを表に | XML(大量でも可) | Excel、CSV |
-| 文字コード | テキスト、CSV、XML、HTML、ソースなど | UTF-8、Shift_JIS、EUC-JP、JIS、UTF-16、改行の統一 |
-| ExcelをCSVに | xlsx、xlsm、xls | CSV(シートごと) |
+| 分類 | 変換 | 入力 | 出力 |
+|---|---|---|---|
+| 読み取り | 画像・PDFの文字読み取り(NDLOCR-Lite) | PDF、JPEG、PNG、TIFFなど | テキスト、検索できるPDF、Excel、表CSV、Markdown、JSON、XML |
+| 表とデータ | ExcelをきれいなCSVにする | xlsx、xlsm、xls | CSV(シートごと) |
+| 表とデータ | 表データの形式を変える | CSV、TSV、JSON、JSON Lines、Excel | Excel、CSV、TSV、JSON、JSON Lines |
+| 表とデータ | XMLを表データにまとめる | XML(大量でも可) | Excel、CSV |
+| 文字 | 文字コードの変換 | テキスト、CSV、XML、HTML、ソースなど | UTF-8、Shift_JIS、EUC-JP、JIS、UTF-16、改行の統一 |
+| 文字 | 文字と日付の書き方をそろえる | CSV、TSV、テキスト | 入力と同じ形式(全角・半角、空白、和暦・西暦、同じ行の削除) |
+| PDF | PDFをまとめる・分ける・変換する | PDF、画像 | PDF、PNG、JPEG、テキスト |
 
+どの変換も、ZIPにまとめたファイルを受け付けます。
 
-**ネットにつながるPCで**
+## 動く環境
 
-1. このフォルダを、`C:\anycaster` のような短い場所に置きます。ZIPで受け取ったときは、展開する前にZIPのプロパティで「許可する」にチェックを入れます。
-2. `setup.bat` を実行します。Pythonのインストールも管理者権限も要りません。python.org の公式の埋め込み版Python 3.13.17、ライブラリ、NDLOCR-Liteをダウンロードし、試験まで済ませて `anycaster-portable.zip` を作ります。
+| OS | 条件 |
+|---|---|
+| Windows | 64ビット(x64) |
+| Mac | Apple シリコン、macOS 14 以降。Intel の Mac では動きません |
+| Linux | x86_64 または arm64。glibc を使うもの(Ubuntu、Debian、RHEL など。Alpine は不可) |
 
-プロキシが必要なら、コマンドプロンプトで `set HTTPS_PROXY=http://プロキシ:ポート` を実行してから、同じ画面で `setup.bat` を実行します。
-接続先は www.python.org、pypi.org、files.pythonhosted.org、codeload.github.com です。
+Python のインストールも管理者権限も要りません。
 
-**閉域のサーバーで**
+## はじめ方
 
-1. `anycaster-portable.zip` を移して、展開します。
-2. `run.bat` を実行し、表示されたアドレスをブラウザで開きます。
-3. 他のPCから開けないときは、Windowsファイアウォールで8000番(TCP)の受信を社内向けに許可します。
+**1. ネットにつながるPCで、実行環境を作ります。** 使うサーバーと同じ OS、同じ種類の CPU で作ってください。
 
-自動で起動するには、タスクスケジューラで「コンピューターの起動時」に `run.bat` を実行するタスクを作ります。「ユーザーがログオンしているかどうかにかかわらず実行する」を選び、「タスクを停止するまでの時間」のチェックを外してください。
+| Windows | Mac / Linux |
+|---|---|
+| `setup.bat` を実行 | `./setup.sh` を実行 |
 
-## http で使うときのブラウザの制限
+Python、ライブラリ、NDLOCR-Lite をダウンロードし、試験まで済ませて `anycaster-portable` フォルダと、持ち込み用のファイルを作ります。Windows では `C:\anycaster` のような短い場所に置き、ZIPで受け取ったときは展開する前にZIPのプロパティで「許可する」にチェックを入れてください。
 
-Chrome と Edge は、http のサイトから zip、xlsx、pdf などを保存しようとすると止めます。  
-利用者は、ブラウザのダウンロード欄で「保存」または「保持」を選べば保存できます。
+**2. 起動します。** `anycaster-portable` フォルダの `run.bat`(Mac / Linux は `./run.sh`)を実行し、表示されたアドレスをブラウザで開きます。
 
-毎回の操作をなくすには、管理者がこのサーバーだけを許可します(グループポリシー、または次のレジストリ)。
+閉域のサーバーで使うときは、持ち込み用のファイルを移して展開し、同じように起動します。手順は [docs/operation.md](docs/operation.md) にあります。
 
-```
-reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge\InsecureContentAllowedForUrls" /v 1 /t REG_SZ /d "http://サーバー名:8000"
-reg add "HKLM\SOFTWARE\Policies\Google\Chrome\InsecureContentAllowedForUrls" /v 1 /t REG_SZ /d "http://サーバー名:8000"
-```
+## 文書
 
-既に別のサイトを `1` に登録しているときは、空いている番号にしてください。
-http の通信は暗号化されません。社内の通信を見られる立場の人には内容が読めるため、特に機密性の高いものを扱うなら、IISなどを前に置いて HTTPS にしてください。
-
-## データの扱い
-
-- **ほかの人に見えるのは件数だけです。** 「N件を変換中、N件が待ち」だけを全員に出し、ファイル名、内容、誰のものかは出しません。
-- **見分けるのはブラウザ単位です。** ブラウザに持たせた Cookie で見分けます。1台のPCを同じWindowsアカウント、同じブラウザで共有すると、互いに見えます。ブラウザを閉じると結果は受け取れなくなります。
-- **預けたファイル**は、変換が終わるとすぐに消えます。
-- **結果**は、受け取るとすぐに消えます。受け取らなくても30分で消えます。
-- **ログ**にファイル名や中身は残りません。履歴も残しません。
-- 停止すると一時フォルダごと消えます。電源断などで残ったときは、次の起動時に消えます。
-- 消し方は通常の削除です。ディスクの復元まで防ぐ必要があれば、BitLockerなどでサーバーのディスクを暗号化してください。
-
-## 設定
-
-`run.bat` をメモ帳で開き、該当する行の `rem` を消して値を変えます。
-
-| 名前 | 既定 | 内容 |
-|---|---|---|
-| PORT | 8000 | 待ち受け番号 |
-| ANYCASTER_KEEP_MINUTES | 30 | 受け取られない結果を消すまでの分数 |
-| ANYCASTER_MAX_UPLOAD_MB | 300 | 1回の合計サイズ |
-| ANYCASTER_MAX_OCR_PAGES | 300 | OCR 1回のページ数 |
-| ANYCASTER_MAX_FILES | 10000 | 1回の件数 |
-| ANYCASTER_MAX_UNZIP_MB | 1000 | ZIPの展開後サイズ |
-| ANYCASTER_MAX_QUEUE | 50 | 待ちの上限 |
-| ANYCASTER_WORK | work | 一時フォルダ |
-
-OCRは1件ずつ、ほかの変換は同時に2件まで進みます。
-
-## バッチから使う
-
-Cookieの保存(`-c`)と送信(`-b`)を付けます。付けないと受け取れません。
-
-```
-curl -c c.txt -b c.txt http://サーバー名:8000/api/state
-curl -c c.txt -b c.txt -F tool=xml -F "options={\"format\":\"csv\"}" -F "files=@注文.zip" http://サーバー名:8000/api/jobs
-curl -b c.txt http://サーバー名:8000/api/jobs/受付番号
-curl -b c.txt -o 結果.csv http://サーバー名:8000/api/jobs/受付番号/download
-curl -b c.txt -X DELETE http://サーバー名:8000/api/jobs/受付番号
-```
-
-2行目の応答の `id` が受付番号です。`state` が `done` になったら受け取れます。受け取ったら、最後の行で消してください。使える指定は `/api/tools` に出ます。
-
-## 機能を足す
-
-`app/tools/` に1ファイル置いて再起動すると、画面、待ち行列、受け取りまで自動でつながります。
-
-```python
-from ..core import Tool, field, register
-
-@register
-class Upper(Tool):
-    id, name, short = "upper", "英字を大文字にする", "大文字に"
-    summary = "テキストの英字を大文字にします。"
-    accept = (".txt",)
-    fields = (field("bom", "BOMを付ける", "bool", False),)
-
-    def run(self, job, files, opts):
-        for i, f in enumerate(files):
-            job.progress(i, len(files), f.name)
-            text = f.read_text("utf-8-sig").upper()
-            job.out(f.name).write_text(text, "utf-8-sig" if opts["bom"] else "utf-8")
-        job.summary = f"{len(files)}件を変換しました。"
-```
+- [運用](docs/operation.md): 閉域への持ち込み、自動起動、設定、ブラウザの制限、データの扱い
+- [バッチから使う](docs/api.md): curl での使い方と、変換ごとの指定
+- [開発](docs/development.md): 変換の足し方、試験
 
 ## 知っておくこと
 
 - **OCRは間違えます。** 金額の区切りが不自然な行は知らせますが、数字の取り違えや行の抜けは見つけられません。金額と数量は原本と照合してください。
-- Excelの見出しは自動で探します。違っていたら「見出しの行」に行番号を入れてください。
+- Excelの見出しは自動で探します。「ExcelをきれいなCSVにする」では、違っていたら「見出しの行」に行番号を入れてください。
 - 1枚のシートに表が2つ以上ある場合は分けられません。先にシートを分けてください。
+- 日付は推測で変えません。`01/02/03` のように順が決められないものは、残して知らせます。
 
 ## ライセンス
 
-- 文字の読み取り: NDLOCR-Lite(国立国会図書館、CC BY 4.0)。画面下の出典表示は残してください。
+- AnyCaster: [LICENSE](LICENSE)
+- 文字の読み取り: NDLOCR-Lite(国立国会図書館、CC BY 4.0)。画面下の出典表示は残してください。同梱のレイアウト認識モデルには [DINOv3 License](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md) も適用されます。
 - 画面: デジタル庁デザインシステム コードスニペット HTML版(2026年12月23日版、MIT License、Copyright (c) 2025 デジタル庁)を加工。全文は `app/static/dads-LICENSE.txt` にあります。
-- Python(PSF License)、Microsoft Visual C++ ランタイム、各ライブラリの条件は、それぞれの配布元に従います。
+- Python(PSF License)、Mac / Linux 用の Python 配布物(python-build-standalone)、Microsoft Visual C++ ランタイム、各ライブラリの条件は、それぞれの配布元に従います。

@@ -61,18 +61,19 @@ def struct(e):
 @register
 class XmlTable(Tool):
     id = "xml"
-    name = "XMLを表にまとめる"
-    short = "XMLを表に"
+    name = "XMLを表データにまとめる"
+    short = "XMLを表データに"
+    group = "表とデータ"
     summary = "たくさんのXMLを読み、1つのExcelかCSVに整理します。くり返しの明細は1件ずつの行になります。"
     accept = (".xml",)
     fields = (
         field("format", "受け取る形式", "select", "xlsx", [("xlsx", "Excel"), ("csv", "CSV"), ("both", "両方")]),
         field("record", "1行にする要素の名前", "text", "", help="空欄なら自動で決めます。例: 明細。「*」と入れると1ファイルを1行にします。"),
         field("parents", "親の項目(伝票番号など)を各行につける", "bool", True),
-        field("repeat", "行の中でくり返す項目", "select", "columns", [("columns", "列を分ける(電話[1]、電話[2])"), ("join", "1つのセルにまとめる")]),
-        field("source", "元のファイル名の列をつける", "bool", True),
-        field("numbers", "数字を数値にする(Excelのみ)", "bool", False, help="オフなら見たままの文字で入れます。オンでも先頭が0の番号は文字のままです。"),
-        field("encoding", "CSVの文字コード", "select", "utf-8-sig", ENCODINGS[:3]),
+        field("repeat", "行の中でくり返す項目", "select", "columns", [("columns", "列を分ける(電話[1]、電話[2])"), ("join", "1つのセルにまとめる")], advanced=True),
+        field("source", "元のファイル名の列をつける", "bool", True, advanced=True),
+        field("numbers", "数字を数値にする(Excelのみ)", "bool", False, help="オフなら見たままの文字で入れます。オンでも先頭が0の番号は文字のままです。", when={"format": ["xlsx", "both"]}),
+        field("encoding", "CSVの文字コード", "select", "utf-8-sig", ENCODINGS[:3], when={"format": ["csv", "both"]}),
     )
 
     def run(self, job, files, opts):

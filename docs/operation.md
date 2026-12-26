@@ -1,0 +1,116 @@
+# 運用
+
+## 実行環境を作るときの接続先
+
+| OS | 接続先 |
+|---|---|
+| 共通 | pypi.org、files.pythonhosted.org、codeload.github.com |
+| Windows | www.python.org |
+| Mac / Linux | github.com、release-assets.githubusercontent.com |
+
+プロキシが必要なら、同じ画面で先に次を実行してから setup を始めます。
+
+- Windows: `set HTTPS_PROXY=http://プロキシ:ポート`
+- Mac / Linux: `export HTTPS_PROXY=http://プロキシ:ポート`
+
+作り直すときは、`anycaster-portable` フォルダを消してから実行します。`download` フォルダを残しておくと、ダウンロードを省けます。
+
+## 閉域のサーバーへ持ち込む
+
+| OS | 移すファイル | 展開 | 起動 |
+|---|---|---|---|
+| Windows | `anycaster-portable.zip` | エクスプローラーで展開 | `run.bat` |
+| Mac | `anycaster-portable-mac-arm64.tar.gz` | `tar -xzf ファイル名` | `./run.sh` |
+| Linux | `anycaster-portable-linux-x86_64.tar.gz` または `-arm64` | `tar -xzf ファイル名` | `./run.sh` |
+
+Mac で「開発元を確認できない」などと出て起動できないときは、展開したフォルダに付いた検疫の印を外します。自分で作ったファイルだと確かめてから行ってください。
+
+```
+xattr -dr com.apple.quarantine anycaster-portable
+```
+
+他のPCから開けないときは、サーバーのファイアウォールで8000番(TCP)の受信を社内向けに許可します。
+
+## 自動で起動する
+
+例の `/opt/anycaster-portable` とユーザー名 `anycaster` は、実際のものに変えてください。
+
+**Windows**: タスクスケジューラで「コンピューターの起動時」に `run.bat` を実行するタスクを作ります。「ユーザーがログオンしているかどうかにかかわらず実行する」を選び、「タスクを停止するまでの時間」のチェックを外してください。
+
+**Linux(systemd)**: `/etc/systemd/system/anycaster.service` を作り、`sudo systemctl enable --now anycaster` を実行します。
+
+```ini
+[Unit]
+Description=AnyCaster
+After=network.target
+
+[Service]
+User=anycaster
+ExecStart=/opt/anycaster-portable/run.sh
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+**Mac(launchd)**: `/Library/LaunchDaemons/local.anycaster.plist` を作り、`sudo launchctl bootstrap system /Library/LaunchDaemons/local.anycaster.plist` を実行します。
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>local.anycaster</string>
+  <key>UserName</key><string>anycaster</string>
+  <key>ProgramArguments</key><array><string>/opt/anycaster-portable/run.sh</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+</dict></plist>
+```
+
+どちらも、`anycaster` ユーザーがフォルダに書き込めるようにしておきます(一時フォルダを作るため)。
+
+## 設定
+
+`run.bat` は該当する行の `rem` を、`run.sh` は行の先頭の `#` を消して値を変えます。行がないものは、同じ形で足してください。
+
+| 名前 | 既定 | 内容 |
+|---|---|---|
+| PORT | 8000 | 待ち受け番号 |
+| HOST | 0.0.0.0 | 待ち受けるアドレス。`127.0.0.1` にすると、そのPCからだけ使えます |
+| ANYCASTER_KEEP_MINUTES | 30 | 受け取られない結果を消すまでの分数 |
+| ANYCASTER_MAX_UPLOAD_MB | 300 | 1回の合計サイズ |
+| ANYCASTER_MAX_OCR_PAGES | 300 | OCRと、PDFを画像にする変換の、1回のページ数 |
+| ANYCASTER_MAX_FILES | 10000 | 1回の件数(ZIPの中身も数えます) |
+| ANYCASTER_MAX_UNZIP_MB | 1000 | ZIPの展開後サイズ |
+| ANYCASTER_MAX_QUEUE | 50 | 待ちの上限 |
+| ANYCASTER_WORK | work | 一時フォルダ |
+| NDLOCR_DIR | ndlocr-lite | NDLOCR-Lite の場所 |
+
+OCRは1件ずつ、ほかの変換は同時に2件まで進みます。
+
+## http で使うときのブラウザの制限
+
+Chrome と Edge は、http のサイトから zip、xlsx、pdf などを保存しようとすると止めます。
+利用者は、ブラウザのダウンロード欄で「保存」または「保持」を選べば保存できます。
+
+毎回の操作をなくすには、管理者がこのサーバーだけを許可します。Windows ではグループポリシーか、次のレジストリです。
+
+```
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge\InsecureContentAllowedForUrls" /v 1 /t REG_SZ /d "http://サーバー名:8000"
+reg add "HKLM\SOFTWARE\Policies\Google\Chrome\InsecureContentAllowedForUrls" /v 1 /t REG_SZ /d "http://サーバー名:8000"
+```
+
+既に別のサイトを `1` に登録しているときは、空いている番号にしてください。
+
+http の通信は暗号化されません。社内の通信を見られる立場の人には内容が読めるため、特に機密性の高いものを扱うなら、IIS や nginx などを前に置いて HTTPS にしてください。その場合は、元の `Host` か `X-Forwarded-Host` を渡すように設定します(渡さないと、送信が「ほかのサイトから」とみなされて断られます)。
+
+## データの扱い
+
+- **ほかの人に見えるのは件数だけです。** 「N件を変換中、N件が待ち」だけを全員に出し、ファイル名、内容、誰のものかは出しません。
+- **見分けるのはブラウザ単位です。** ブラウザに持たせた Cookie で見分けます。1台のPCを同じアカウント、同じブラウザで共有すると、互いに見えます。ブラウザを閉じると結果は受け取れなくなります。
+- **預けたファイル**は、変換が終わるとすぐに消えます。
+- **結果**は、受け取るとすぐに消えます。受け取らなくても30分で消えます。
+- **ログ**にファイル名や中身は残りません。履歴も残しません。
+- **利用者のブラウザ**には、選択式の設定と画面の色だけが残ります。ファイル名と、列名やページ番号など自由に書く欄の内容は残しません。
+- 停止すると一時フォルダごと消えます。電源断などで残ったときは、次の起動時に消えます。
+- 消し方は通常の削除です。ディスクの復元まで防ぐ必要があれば、BitLocker、FileVault、LUKS などでサーバーのディスクを暗号化してください。

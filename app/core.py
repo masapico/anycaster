@@ -34,7 +34,8 @@ def register(tool):
 
 
 class Tool:
-    id = name = short = summary = ""    # short はタブに出す短い名前
+    id = name = short = summary = ""    # short は一覧に出す短い名前
+    group = "その他"       # 一覧での分類
     accept = ()            # 受け付ける拡張子
     fields = ()            # 画面に出す指定項目
     queue = "light"        # 重い処理は "heavy"(1件ずつ順番に処理)
@@ -44,10 +45,11 @@ class Tool:
         raise NotImplementedError
 
 
-def field(name, label, type, default, options=None, help=""):
-    """type: select / checks(複数選択) / bool / text"""
+def field(name, label, type, default, options=None, help="", when=None, advanced=False):
+    """type: select / checks(複数選択) / bool / text
+    when: {"ほかの指定の名前": [値, ...]} のときだけ画面に出す。advanced: 「詳しい設定」にたたむ。どちらも画面の出し分けだけに使う。"""
     return dict(name=name, label=label, type=type, default=default,
-                options=[dict(value=v, label=l) for v, l in (options or [])], help=help)
+                options=[dict(value=v, label=l) for v, l in (options or [])], help=help, when=when, advanced=advanced)
 
 
 def safe_name(name, fallback="file"):
@@ -59,6 +61,11 @@ def safe_name(name, fallback="file"):
     if len(name) > 120:
         name = name[:100] + (dot + ext[:15] if dot else "")
     return name or fallback
+
+
+def natural(name):
+    """2 が 10 より前に来る並べ方のキー。"""
+    return [(0, int(x), "") if x.isdecimal() else (1, 0, x.lower()) for x in re.findall(r"\d+|\D+", name)]
 
 
 def unique_path(folder, name):
@@ -102,6 +109,7 @@ class Job:
         self.summary = ""
         self.files = []
         self.input_count = 0
+        self.order = []                         # 出された順のファイル
         self.title = ""
         self.cancel = threading.Event()
 
@@ -140,7 +148,7 @@ def expand_inputs(job):
     """アップロードされたZIPを安全に展開し、対象ファイルの一覧を返す。"""
     accept = tuple(e.lower() for e in job.tool.accept)
     files, skipped, total = [], [], 0
-    for p in sorted(job.inp.iterdir()):
+    for p in job.order:
         if p.suffix.lower() == ".zip" and ".zip" not in accept:
             try:
                 z = zipfile.ZipFile(p)
@@ -149,7 +157,7 @@ def expand_inputs(job):
             sub = job.dir / "unz"
             sub.mkdir(exist_ok=True)
             with z:
-                for info in z.infolist():
+                for info in sorted(z.infolist(), key=lambda i: natural(i.filename)):
                     if info.is_dir() or "__MACOSX" in info.filename:
                         continue
                     name = info.filename

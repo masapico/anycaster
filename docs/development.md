@@ -1,0 +1,60 @@
+# 開発
+
+## 構成
+
+| 場所 | 役割 |
+|---|---|
+| `serve.py` | 起動。待ち受け番号を先に確保する |
+| `app/main.py` | HTTPの受け口 |
+| `app/core.py` | 受付の管理、待ち行列、ZIPの展開、後片づけ、変換を登録する仕組み |
+| `app/textio.py` | 文字コードの判定と変換、CSVの読み書き、Excelの書き出し |
+| `app/pdf.py` | PDFと画像の読み取り、画像からのPDF作成 |
+| `app/tools/` | 変換。1ファイルに1つ |
+| `app/static/` | 画面。`form.js` が頼む側、`slips.js` が受け取る側。ビルドは不要 |
+| `setup.bat`、`setup.sh`、`setup.py` | 実行環境の組み立て |
+
+## 動かす
+
+一度 setup を実行すると、できた環境でこのフォルダのソースを直接動かせます(Mac / Linux の例)。
+
+```
+export NDLOCR_DIR=$PWD/anycaster-portable/ndlocr-lite
+anycaster-portable/python/bin/python3 serve.py
+anycaster-portable/python/bin/python3 tests/test_all.py          # すべて
+anycaster-portable/python/bin/python3 tests/test_all.py main new # OCR以外(速い)
+```
+
+`./run.sh` は `anycaster-portable` の中にコピーされたアプリを動かします。ソースの変更は反映されません。
+
+## 変換を足す
+
+`app/tools/` に1ファイル置いて再起動すると、画面、待ち行列、受け取りまで自動でつながります。
+
+```python
+from ..core import Tool, field, register
+
+@register
+class Upper(Tool):
+    id, name, short, group = "upper", "英字を大文字にする", "大文字に", "文字"
+    summary = "テキストの英字を大文字にします。"
+    accept = (".txt",)
+    fields = (field("bom", "BOMを付ける", "bool", False),)
+
+    def run(self, job, files, opts):
+        for i, f in enumerate(files):
+            job.progress(i, len(files), f.name)
+            text = f.read_text("utf-8-sig").upper()
+            job.out(f.name).write_text(text, "utf-8-sig" if opts["bom"] else "utf-8")
+        job.summary = f"{len(files)}件を変換しました。"
+```
+
+- `group`: 画面での分類。並びはファイル名の順です(分類は、最初の変換が出てくる順)。
+- `queue = "heavy"`: 重い処理に付けると、1件ずつ順番に進みます。
+- `field(..., when={"to": ["csv"]})`: ほかの指定がその値のときだけ画面に出します。`advanced=True` は「詳しい設定」にたたみます。どちらも画面だけの働きなので、`run` には常に全部の指定が届きます。
+- `files` は、利用者が並べた順に届きます。
+- 利用者に見せるエラーは `UserError`、続けられる問題は `job.warn()` で知らせます。それ以外の例外は「想定外のエラー」になり、ログには場所と種類だけが残ります。ファイル名や中身をログに書かないでください。
+- **PDFium(pypdfium2)は同時に呼ぶと壊れます。** `app/pdf.py` の `pages()` と `texts()` を使ってください。直接呼ぶなら、開いてから閉じるまで `PDFIUM` のロックの中で行います。
+
+## ライブラリの版
+
+`requirements.txt` の `onnxruntime` は、全部のOSで同じ版にしています。NDLOCR-Lite は Mac に 1.23.2 を指定していますが、その版では表のモデル(DeformConv)が動きません。

@@ -1,4 +1,4 @@
-/* 変換窓口の配置。部品の見た目は dads.css に任せる */
+/* AnyCaster の配置。部品の見た目は dads.css に任せる */
 :root{--font-family-sans:"Noto Sans JP","BIZ UDPGothic","Hiragino Sans","Yu Gothic UI",Meiryo,"Noto Sans CJK JP",sans-serif}
 *{box-sizing:border-box}
 body{margin:0;background:var(--color-neutral-white);color:var(--color-neutral-solid-gray-800);font-size:1rem;line-height:1.7;letter-spacing:.02em}
@@ -11,18 +11,37 @@ h1,h2,h3{margin:0;color:var(--color-neutral-solid-gray-900)}
 .load p{margin:0}.load b{font-size:1.25rem;font-variant-numeric:tabular-nums;color:var(--color-neutral-solid-gray-900);padding:0 .1em}
 .wrap{display:grid;grid-template-columns:minmax(0,1fr) 25rem;gap:0 2.5rem;align-items:start;padding-top:1.5rem;padding-bottom:3rem}
 .intro{grid-column:1/-1;margin:0 0 1.5rem}
-.dads-tab__panel{padding:1.75rem 2rem 2rem}
-.dads-tab__tab[role=tab]{cursor:pointer}
-.lead,.note{margin:.25rem 0 1.25rem}
+[hidden]{display:none!important}
+.theme{font-size:.875rem;white-space:nowrap}.theme select{font:inherit;padding:.25rem;color:inherit;background:var(--color-neutral-white);border:1px solid var(--color-neutral-solid-gray-536);border-radius:.25rem}
+.head h1 span{color:var(--color-neutral-solid-gray-700);margin-left:.5rem}
+main section{margin-bottom:2.5rem}
+.step{font-size:1.25rem;line-height:1.5;margin-bottom:1rem;padding-bottom:.375rem;border-bottom:2px solid var(--color-key-900)}
+/* 変換の一覧 */
+.group{border:0;margin:0 0 1.25rem;padding:0;min-width:0}.group legend{padding:0;margin-bottom:.5rem;font-weight:bold;color:var(--color-neutral-solid-gray-700)}
+main .dads-disclosure .group{margin-top:.75rem}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(19rem,1fr));gap:.75rem}
+.card{display:flex;gap:.75rem;padding:.875rem 1rem;border:1px solid var(--color-neutral-solid-gray-420);border-radius:.5rem;cursor:pointer}
+.card:hover{background:var(--color-neutral-solid-gray-50)}
+.card input{flex:none;width:1.25rem;height:1.25rem;margin:.2rem 0 0;accent-color:var(--color-key-900)}
+.card:has(:checked){border-color:var(--color-key-900);box-shadow:inset 0 0 0 1px var(--color-key-900);background:var(--color-key-50)}
+.card:has(:focus-visible){outline:4px solid var(--color-neutral-black);outline-offset:2px;box-shadow:0 0 0 2px var(--color-primitive-yellow-300)}.card input:focus-visible{outline:none}
+.card__body{min-width:0}.card b{display:block;color:var(--color-neutral-solid-gray-900);line-height:1.5}.card__sum{display:block;font-size:.875rem;line-height:1.6}
+.card small{display:block;color:var(--color-neutral-solid-gray-600);font-size:.8125rem}
+.card--off{cursor:default;border-style:dashed;background:none}.card--off b,.card--off .card__sum{color:var(--color-neutral-solid-gray-600);font-weight:normal}
+.note{margin:.25rem 0 1.25rem}
 .note{color:var(--color-neutral-solid-gray-600)}
-.fields{display:grid;gap:1.5rem;margin:2rem 0}
+.fields{display:grid;gap:1.5rem;margin:1.5rem 0}.opts__top{display:flex;justify-content:space-between;align-items:center;gap:1rem}
 .checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:0 1rem}
 .dads-select__control,.dads-select__select,.dads-input-text__input{width:100%;max-width:28rem}
 .dads-checkbox__label,.dads-button,summary{cursor:pointer}.dads-button:disabled{cursor:default}
-.bools{display:grid;gap:.25rem;border-top:1px solid var(--color-neutral-solid-gray-300);padding-top:1rem}
-.bools .dads-form-control-label__support-text{margin-left:1.75rem}
+.bool .dads-form-control-label__support-text{margin-left:1.75rem}
 .pickers{display:flex;gap:.75rem;flex-wrap:wrap}.dads-file-upload__drop-area .dads-button{margin:0}
-.picked{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-top:1rem;overflow-wrap:anywhere}
+.picked{margin-top:1rem}.picked__top{display:flex;justify-content:space-between;align-items:center;gap:.5rem 1rem;flex-wrap:wrap}.picked__acts{display:flex;flex-wrap:wrap}
+.picked__list{list-style:none;margin:.25rem 0 0;padding:0;max-height:16rem;overflow:auto;border-top:1px solid var(--color-neutral-solid-gray-300)}
+.picked__list li{display:flex;align-items:center;gap:.25rem;padding:.25rem 0;border-bottom:1px solid var(--color-neutral-solid-gray-300)}
+.picked__name{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.5}.picked small{color:var(--color-neutral-solid-gray-600);font-size:.8125rem}.picked .off .picked__name{color:var(--color-neutral-solid-gray-600)}
+.picked__list .dads-button{min-width:2.25rem;padding-left:.5rem;padding-right:.5rem;flex:none}
+#go .dads-progress-indicator{justify-content:start}#go .dads-progress-indicator__linear{width:100%;height:8px}
 .err{margin:1rem 0 0;color:var(--color-semantic-error-1)}
 /* 控え */
 .slip{border:1px solid var(--color-neutral-solid-gray-420);border-radius:.5rem;padding:1rem 1.25rem 1.25rem;margin-bottom:1rem}
@@ -42,6 +61,16 @@ h1,h2,h3{margin:0;color:var(--color-neutral-solid-gray-900)}
 .slip .dads-disclosure{margin-top:.75rem}
 footer{border-top:1px solid var(--color-neutral-solid-gray-420);padding-top:1rem;padding-bottom:2rem;color:var(--color-neutral-solid-gray-600)}footer p{margin:.25rem 0}
 @media(max-width:67rem){.wrap{grid-template-columns:minmax(0,1fr)}aside{margin-top:2.5rem}}
-@media(max-width:40rem){.head__in,.wrap,footer{padding-left:1rem;padding-right:1rem}.dads-tab__panel{padding:1.25rem 1rem}.dads-tab__tab{flex-grow:1;min-width:45%}.dads-file-upload__drop-area{padding:1.25rem}}
+@media(max-width:40rem){.head__in,.wrap,footer{padding-left:1rem;padding-right:1rem}.cards{grid-template-columns:minmax(0,1fr)}.dads-file-upload__drop-area{padding:1.25rem}}
 /* 送信ボタンの位置まで下がっても、混み具合と自分の変換が見えるようにする */
 @media(min-width:67.01rem){.head{position:sticky;top:0;z-index:5;background:var(--color-neutral-white)}aside{position:sticky;top:6.5rem;max-height:calc(100vh - 8rem);overflow:auto;padding-right:.5rem}.wrap{grid-template-columns:minmax(0,1fr) 25.5rem}}
+/* 暗い画面。色の名前はそのまま、明るさの順だけを入れ替える */
+:root{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark;
+--color-neutral-white:#17181a;--color-neutral-black:#fff;
+--color-neutral-solid-gray-50:#232527;--color-neutral-solid-gray-100:#2c2e31;--color-neutral-solid-gray-200:#3a3d41;--color-neutral-solid-gray-300:#4a4e53;--color-neutral-solid-gray-400:#73787e;--color-neutral-solid-gray-420:#7b8086;
+--color-neutral-solid-gray-500:#8a8f95;--color-neutral-solid-gray-536:#969ba1;--color-neutral-solid-gray-600:#b0b4b9;--color-neutral-solid-gray-700:#c8cbcf;--color-neutral-solid-gray-800:#dcdee1;--color-neutral-solid-gray-900:#f2f3f4;
+--color-primitive-blue-50:#1b2540;--color-primitive-blue-100:#22305a;--color-primitive-blue-200:#2b3d73;--color-primitive-blue-300:#3a5299;
+--color-primitive-blue-900:#9db7f9;--color-primitive-blue-1000:#c5d7fb;--color-primitive-blue-1100:#d9e6ff;--color-primitive-blue-1200:#e8f1fe;
+--color-primitive-red-800:#ff9696;--color-primitive-red-900:#ffbbbb;--color-primitive-red-1000:#ffbbbb;--color-primitive-green-600:#71c598;--color-primitive-green-800:#71c598;--color-primitive-yellow-900:#ffd43d;--color-primitive-magenta-900:#f5a3e6}
+:root[data-theme=dark] .dads-button[data-type=solid-fill]:disabled{color:var(--color-neutral-solid-gray-600)}

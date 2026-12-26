@@ -1,11 +1,13 @@
-"""setup.bat から呼ばれ、埋め込み版Pythonの上に実行環境を組み立てる(標準ライブラリだけで動く)。"""
+"""setup.bat / setup.sh から呼ばれ、同梱するPythonの上に実行環境を組み立てる(標準ライブラリだけで動く)。"""
 import hashlib
 import io
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import urllib.error
 import urllib.request
 import zipfile
@@ -14,6 +16,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 OUT, DL = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 PY = OUT / "python"
+WIN = sys.platform == "win32"
+PYEXE = PY / "python.exe" if WIN else PY / "bin" / "python3"
+RUN = "run.bat" if WIN else "run.sh"
 PIP, VC = "26.3.1", "14.51.36231"
 COMMIT = "339d8e458774f8f63b833135df16ccae500eb04a"      # 動作を確認した NDLOCR-Lite v2.0
 MODELS = {
@@ -23,6 +28,9 @@ MODELS = {
     "parseq-ndl-24x768-100-tiny-153epoch-261124.onnx": "06462b0dbd5b0b8508545c8c3d485cf20dbf4ffa652fe145e69c9e7457080602",
     "tablecenternet_s_800_v3.onnx": "fc26e20e0ece97be0d03b495481c33a3982f268966920297061b8c90215cdefa",
 }
+
+PIP_ARGS = ["--quiet", "--no-warn-script-location", "--disable-pip-version-check", "--only-binary=:all:",
+            "--cache-dir", str(DL / "pip"), "-r", str(HERE / "requirements.txt")]
 
 
 def say(msg):
@@ -49,7 +57,7 @@ def pypi(name, version):
     return fetch(f["url"], DL / f["filename"], f["digests"]["sha256"])
 
 
-def main():
+def libraries_windows():
     say("  - pip")
     pip = pypi("pip", PIP)
     site = PY / "Lib" / "site-packages"
@@ -65,9 +73,38 @@ def main():
 
     say("  - ライブラリ(数分かかります)")
     code = f"import sys; sys.path.insert(0, {str(pip)!r}); from pip._internal.cli.main import main; sys.exit(main(sys.argv[1:]))"
-    subprocess.check_call([sys.executable, "-c", code, "install", "--quiet", "--no-warn-script-location", "--disable-pip-version-check", "--only-binary=:all:",
-                           "--cache-dir", str(DL / "pip"), "--target", str(site), "-r", str(HERE / "requirements.txt")])
+    subprocess.check_call([sys.executable, "-c", code, "install", *PIP_ARGS, "--target", str(site)])
     shutil.rmtree(site / "bin", ignore_errors=True)
+
+
+def libraries_unix():
+    say("  - ライブラリ(数分かかります)")
+    subprocess.check_call([str(PYEXE), "-I", "-m", "pip", "install", *PIP_ARGS])
+
+
+def pack():
+    """持ち込み用にまとめる。Mac と Linux は実行権限とリンクを保つため tar.gz にする。"""
+    if WIN:
+        dst = HERE / "anycaster-portable.zip"
+        with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as z:
+            for p in sorted(OUT.rglob("*")):
+                if p.is_file():
+                    z.write(p, Path("anycaster-portable") / p.relative_to(OUT))
+        return dst
+    cpu = {"aarch64": "arm64"}.get(platform.machine(), platform.machine())
+    dst = HERE / f"anycaster-portable-{'mac' if sys.platform == 'darwin' else 'linux'}-{cpu}.tar.gz"
+
+    def anonymous(i):                           # 作った人のユーザー名を残さない
+        i.uid = i.gid = 0
+        i.uname = i.gname = ""
+        return i
+    with tarfile.open(dst, "w:gz", compresslevel=3) as t:
+        t.add(OUT, "anycaster-portable", filter=anonymous)
+    return dst
+
+
+def main():
+    libraries_windows() if WIN else libraries_unix()
 
     say("  - NDLOCR-Lite(国立国会図書館、約340MB)")
     z = fetch(f"https://codeload.github.com/ndl-lab/ndlocr-lite/zip/{COMMIT}", DL / "ndlocr-lite.zip")
@@ -87,29 +124,27 @@ def main():
             sys.exit(f"[中止] OCRのモデル {name} が正しくありません。download フォルダを消して、もう一度実行してください。")
 
     say("  - アプリ本体")
-    src = [p for d in ("app", "tests") for p in (HERE / d).rglob("*") if p.is_file() and "__pycache__" not in p.parts]
-    for p in src + [HERE / f for f in ("serve.py", "run.bat", "README.md", "requirements.txt")]:
+    src = [p for d in ("app", "docs", "tests") for p in (HERE / d).rglob("*") if p.is_file() and "__pycache__" not in p.parts]
+    for p in src + [HERE / f for f in ("serve.py", RUN, "README.md", "LICENSE", "requirements.txt")]:
         dst = OUT / p.relative_to(HERE)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(p.read_bytes())
+        shutil.copy(p, dst)                     # 実行権限も写す
 
     say("  - 動作試験(1〜2分)")
-    r = subprocess.run([str(PY / "python.exe"), str(OUT / "tests" / "test_all.py")], cwd=OUT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    r = subprocess.run([str(PYEXE), str(OUT / "tests" / "test_all.py")], cwd=OUT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     last = r.stdout.decode("utf-8", "replace").strip().splitlines()[-15:]
     if r.returncode:
         sys.exit("[中止] 試験に合格しませんでした。\n" + "\n".join(last))
     say("    " + last[-1])
 
-    say("  - 持ち込み用ZIP")
+    say("  - 持ち込み用ファイル")
     for d in OUT.rglob("__pycache__"):
         shutil.rmtree(d, ignore_errors=True)
     shutil.rmtree(OUT / "work", ignore_errors=True)
-    with zipfile.ZipFile(HERE / "anycaster-portable.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=3) as z:
-        for p in sorted(OUT.rglob("*")):
-            if p.is_file():
-                z.write(p, Path("anycaster-portable") / p.relative_to(OUT))
-    say(f"\n完成しました。anycaster-portable.zip({(HERE / 'anycaster-portable.zip').stat().st_size >> 20}MB)を閉域のサーバーへ移し、展開して run.bat を実行してください。")
+    made = pack()
+    say(f"\n完成しました。このPCで使うときは、anycaster-portable フォルダの {RUN} を実行してください。\n"
+        f"閉域のサーバーで使うときは、{made.name}({made.stat().st_size >> 20}MB)を移し、展開して {RUN} を実行してください。")
 
 
 try:
@@ -117,6 +152,6 @@ try:
         sys.stdout.reconfigure(errors="replace")
     main()
 except urllib.error.URLError as e:
-    sys.exit(f"[中止] ダウンロードできませんでした: {e.reason}\n社内プロキシが必要な場合は、先に  set HTTPS_PROXY=http://プロキシ:ポート  を実行してください。")
+    sys.exit(f"[中止] ダウンロードできませんでした: {e.reason}\n社内プロキシが必要な場合は、先に  {'set' if WIN else 'export'} HTTPS_PROXY=http://プロキシ:ポート  を実行してください。")
 except subprocess.CalledProcessError:
     sys.exit("[中止] ライブラリを取得できませんでした。上の表示を確認してください。")
