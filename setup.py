@@ -69,7 +69,10 @@ def libraries_windows():
     with zipfile.ZipFile(pypi("msvc-runtime", VC)) as z:
         for n in z.namelist():
             if "/data/Scripts/" in n and n.endswith(".dll"):
-                (PY / n.rsplit("/", 1)[1]).write_bytes(z.read(n))
+                dll = PY / n.rsplit("/", 1)[1]
+                if dll.exists():                # 今動いているPythonが使用中で、上書きはできないが、移すことはできる
+                    os.replace(dll, DL / f"{dll.name}.old")
+                dll.write_bytes(z.read(n))
 
     say("  - ライブラリ(数分かかります)")
     code = f"import sys; sys.path.insert(0, {str(pip)!r}); from pip._internal.cli.main import main; sys.exit(main(sys.argv[1:]))"

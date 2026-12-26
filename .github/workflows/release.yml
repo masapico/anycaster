@@ -1,0 +1,41 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  test:       # 4つの環境で setup に合格したときだけ公開する
+    uses: ./.github/workflows/test.yml
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 配布用ファイル
+        run: |
+          git archive --format=zip    --prefix="anycaster-$TAG/" -o "anycaster-$TAG.zip" HEAD
+          git archive --format=tar.gz --prefix="anycaster-$TAG/" -o "anycaster-$TAG.tar.gz" HEAD
+      - name: リリースを作る
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<NOTES
+          ## 使い方
+
+          | OS | 取得するファイル | 準備 | 起動 |
+          |---|---|---|---|
+          | Windows | \`anycaster-$TAG.zip\` | 展開して \`setup.bat\` を実行 | \`run.bat\` |
+          | Mac / Linux | \`anycaster-$TAG.tar.gz\` | \`tar -xzf anycaster-$TAG.tar.gz\` で展開し、\`./setup.sh\` を実行 | \`./run.sh\` |
+
+          setup は、Python、ライブラリ、OCR をダウンロードします(ネット接続が必要)。Python のインストールも管理者権限も要りません。
+          動く環境と、ZIPを展開する前の注意は、[README](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) にあります。
+          NOTES
+          pre=()
+          case "$TAG" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$TAG" "anycaster-$TAG.zip" "anycaster-$TAG.tar.gz" \
+            --verify-tag --title "AnyCaster $TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes "${pre[@]}"

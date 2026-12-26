@@ -66,3 +66,15 @@ class Upper(Tool):
 ## ライブラリの版
 
 `requirements.txt` の `onnxruntime` は、全部のOSで同じ版にしています。NDLOCR-Lite は Mac に 1.23.2 を指定していますが、その版では表のモデル(DeformConv)が動きません。
+
+## リリースする
+
+`v` で始まるタグをプッシュすると、4つの環境で setup を試し、すべて合格したときだけ GitHub のリリースを公開します(`.github/workflows/release.yml`)。
+
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+- 添付するのは、ソースと setup をまとめた ZIP(Windows 用)と tar.gz(Mac / Linux 用)です。Python、ライブラリ、NDLOCR-Lite は、利用者が setup を実行したときにダウンロードします。
+- `v1.0.0-rc1` のように `-` を含むタグは、プレリリースになります。

@@ -457,6 +457,9 @@ def test_ocr(c):
         from PIL import Image, ImageDraw, ImageFont
         import glob
         fonts = [f for p in ("C:/Windows/Fonts/BIZ-UDMinchoM.ttc", "C:/Windows/Fonts/yumin.ttf", "C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/meiryo.ttc", "C:/Windows/Fonts/msgothic.ttc", "/usr/share/fonts/**/NotoSerifCJK-Regular.ttc", "/System/Library/Fonts/*明朝*") for f in glob.glob(p, recursive=True)]
+        if not fonts and not os.environ.get("CI"):      # 利用者のPCにフォントがないだけで setup を止めない。CIでは失敗にする
+            SKIPPED.append("日本語フォントがないため、OCRの読み取り試験は省略")
+            return
         F = ImageFont.truetype(fonts[0], 36)
         im = Image.new("RGB", (1654, 2339), "white"); d = ImageDraw.Draw(im)
         d.text((180, 180), "資材購入の内訳を次のとおり報告します。", font=F, fill=20)
@@ -477,10 +480,11 @@ def test_ocr(c):
         for n, pg in (("内訳_検索可.pdf", 1), ("控え_検索可.pdf", 2)):
             doc = pypdfium2.PdfDocument(o[n]); ok(len(doc) == pg and "購入" in doc[pg - 1].get_textpage().get_text_range(), f"OCR {n} が検索できる")
         ok(len(json.loads(o["控え.json"])["pages"]) == 2 and any("壊れ.pdf" in w for w in j["warnings"]), "OCR JSONと壊れたPDFの報告")
+SKIPPED = []
 PARTS = dict(main=test_main, new=test_new, ocr=test_ocr)
 with contextlib.redirect_stderr(log), TestClient(app) as client:
     for part in sys.argv[1:] or PARTS:
         PARTS[part](client)
 ok(not list(WORK.iterdir()), "止めると一時フォルダごと消える")
 shutil.rmtree(WORK, ignore_errors=True)
-print(f"全{N}項目 合格")
+print(f"全{N}項目 合格" + "".join(f"({s})" for s in SKIPPED))
