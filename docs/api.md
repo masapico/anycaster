@@ -87,6 +87,26 @@ EUC-JP は指定できません(400 になります)。EUC-JP のファイルは
 | `numbers` | 数字を数値にする(Excelのみ)(format が xlsx / both のとき) | true / **false** |
 | `encoding` | CSVの文字コード(format が csv / both のとき) | **`utf-8-sig`**、`utf-8`、`cp932` |
 
+### `fixed` 固定長ファイルを表にする
+
+固定長ファイル(txt、dat、fix、asc。何件でも)と、定義ファイル(csv、xlsx、xlsm、xls。1件だけ)を、一緒に `files` に付けます。定義の書き方とひな形は、画面の「使い方とヘルプ」にあります。
+
+```
+curl -c c.txt -b c.txt -F tool=fixed -F "options={\"to\":\"csv\"}" -F "files=@振込.txt" -F "files=@定義.csv" http://サーバー名:8000/api/jobs
+```
+
+| 指定 | 内容 | 値(太字が既定) |
+|---|---|---|
+| `to` | 受け取る形式(種別ごとに、Excelは1シート、CSVは1ファイル) | **`xlsx`**、`csv` |
+| `encoding` | CSVの文字コード(to が csv のとき) | **`utf-8-sig`**、`utf-8`、`cp932` |
+| `quote` | 値を「"」で囲む(to が csv のとき) | **`minimal`**(必要な値だけ)、`all`(すべて) |
+| `line` | 元の行番号の列をつける | **true** / false |
+| `trim` | 項目の後ろの空白を取り除く | **true** / false |
+| `from` | 元の文字コード | **`auto`**、`cp932`、`utf-8` |
+| `unit` | 桁の数え方 | **`width`**(全角2、半角1)、`chars`(文字数) |
+
+行の長さが定義と違う、どの種別にも当てはまらない、などの問題があっても `done` になります。バッチでは `warnings` が空かを確かめてください。
+
 ### `encoding` 文字コードの変換
 
 | 指定 | 内容 | 値(太字が既定) |

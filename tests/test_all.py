@@ -260,6 +260,39 @@ def test_new(c):
     j, _ = run(c, "table", [("a.json", b"[" * 100000)]); ok(j["state"] == "error" and "想定外" not in j["error"], "表 深すぎる入れ子")
     j, _ = run(c, "table", [("a.csv", b'a,b\n1,"2\n3,4\n')]); ok(j["state"] == "error" and "行目" in j["error"], "表 閉じていない引用符で行を飲み込まない")
     j, o = run(c, "table", [("a.csv", "a,b\n=1+1,x\n".encode())]); ok(openpyxl.load_workbook(io.BytesIO(o["a.xlsx"])).worksheets[0]["A2"].data_type == "s", "表 =始まりが式にならない")
+    # ---- 固定長 ----
+    from app.textio import _can
+    from app.tools.e_fixed import _WIDE, number
+    fx = lambda text, layout, e="cp932", **o: run(c, "fixed", [("d.txt", text if isinstance(text, bytes) else text.encode(e)), layout if isinstance(layout, tuple) else ("定義.csv", layout.encode())], **o)
+    said = lambda j, *ks: all(any(k in w for w in j["warnings"]) for k in ks)
+    ok(all(len(ch.encode("cp932")) == (2 if _WIDE.match(ch) else 1) for ch in map(chr, range(0x10000)) if not 0xD800 <= ord(ch) < 0xE000 and _can(ch, "cp932")), "固定長 全角と半角の幅が、Shift_JISのバイト数と同じ")
+    lay = c.get("/static/fixed-layout.csv").content.decode("utf-8-sig")
+    F = "120261226\r\n20012345髙橋　㈱ﾀﾛｳ         0000048000\r\n20000001ﾔﾏﾀﾞ ﾊﾅｺ            000000100-\r\n8000002000000047900\r\n\x1a"
+    j, o = fx(F, lay); b = o["d.xlsx"]
+    ok(openpyxl.load_workbook(io.BytesIO(b)).sheetnames == ["ヘッダー", "データ", "フッター"] and sheet(b, 1) == [["元の行", "区分", "口座番号", "氏名", "金額"], ["2", "2", "0012345", "髙橋　㈱ﾀﾛｳ", 48000], ["3", "2", "0000001", "ﾔﾏﾀﾞ ﾊﾅｺ", -100]] and sheet(b, 2)[1] == ["4", "8", 2, 47900] and j["warnings"] == [], f"固定長 ひな形の定義で、種別ごとに分ける {sheet(b, 1)} {j['warnings']}")
+    ok("ヘッダー1件、データ2件、フッター1件" in j["summary"] and j["preview"]["header"][2] == "口座番号", "固定長 件数と、データの冒頭")
+    ok(all(sheet(fx(F, lay, e)[1]["d.xlsx"], n) == sheet(b, n) for e in ("utf-8", "utf-8-sig", "utf-16") for n in range(3)), "固定長 UTF-8などでも、全角を2桁と数える")
+    j, o = fx(F, lay, to="csv", line=False, trim=False, encoding="cp932"); ok(list(o) == ["d_データ.csv", "d_フッター.csv", "d_ヘッダー.csv"] and rows(o["d_データ.csv"], "cp932")[1] == ["2", "0012345", "髙橋　㈱ﾀﾛｳ         ", "48000"] and j["raw"]["name"] == "d_データ.csv", f"固定長 CSV {list(o)}")
+    wb = openpyxl.Workbook(); wb.active["A1"] = "表紙"; ws = wb.create_sheet("項目")
+    for r in (["振込ファイル仕様"], [], ["No", "種別", "項目 名", "桁数", "判定", "型", "小数"], [1, "頭", "区分", 2, 1], [2, None, "名", "８"], [3, "明細", "区分", 2, 2], [4, None, "率", 5, None, "数値", 2]): ws.append(r)
+    ws.merge_cells("B4:B5"); ws.merge_cells("B6:B7"); q = io.BytesIO(); wb.save(q)
+    j, o = fx("01ABC     \n0200123\n02-0005\n", ("定義.xlsx", q.getvalue()), to="csv", line=False); ok(rows(o["d_頭.csv"])[1] == ["01", "ABC"] and rows(o["d_明細.csv"])[1:] == [["02", "1.23"], ["02", "-0.05"]] and not j["warnings"], f"固定長 Excelの定義(表紙、結合、01が1になる、全角の桁数) {j['warnings']}")
+    for k in ("2ｱｲｳｴ", "2ﾃｽ"):
+        j, o = fx(k + "\n", "項目名,桁数\n区分,1\n名,4\n", to="csv"); ok(rows(o["d_データ.csv"])[1] == ["1", "2", k[1:]] and said(j, "Shift_JISとして"), f"固定長 半角カナだけでもShift_JISと読む {k}")
+    ok([number(*x) for x in (("0000012345", 2), ("5", 2), ("-000", 0), ("+01", 0), ("12.50", 2), ("１２－", 0), ("1234567890123456789", 0), ("1,000", 0), ("①", 0), ("-1-", 0), ("1 2", 0))] == ["123.45", "0.05", "0", "1", "12.50", "-12", "1234567890123456789", None, None, None, None], "固定長 数値の符号と小数")
+    j, o = fx("1234567890123456789\n", "項目名,桁数,型\n数,19,数値\n", line=False); ok(sheet(o["d.xlsx"])[1] == ["1234567890123456789"], "固定長 16桁以上は文字で残す")
+    L2 = "種別,判定,項目名,桁数,型\nデータ,2,区分,1,\n,,名,4,\n,,数,3,数値\n末尾,9,区分,1,\n"
+    j, o = fx("2あい001\n\n2ABCD\n2ABCD001余り\n2Aあい01\n2ABCD0X1\nX?謎\n2ABCD001   \n", L2, to="csv")
+    ok(rows(o["d_データ.csv"]) == [["元の行", "区分", "名", "数", "(余り)"], ["1", "2", "あい", "1", ""], ["3", "2", "ABCD", "", ""], ["4", "2", "ABCD", "1", "余り"], ["5", "2", "Aあい", "1", ""], ["6", "2", "ABCD", "0X1", ""], ["8", "2", "ABCD", "1", ""]] and rows(o["d_判定できない行.csv"])[1:] == [["7", "X?謎"]], f"固定長 おかしな行の値を失わない {rows(o['d_データ.csv'])}")
+    ok(said(j, "短い行が1行(3行目)", "長い行が2行(4、8行目)", "途中になる行が1行(5行目)", "読めない値が1行(6行目)", "当てはまらない行が1行(7行目)", "「末尾」の行が1件もありません"), f"固定長 おかしな行を知らせる {j['warnings']}")
+    j, o = fx("H1\n001\n002\nT2\n", "種別,判定,項目名,桁数\n明細,,番号,3\n頭,先頭行,値,2\n尾,最終行,値,2\n", to="csv", line=False); ok([rows(o[f"d_{k}.csv"])[1:] for k in ("頭", "明細", "尾")] == [[["H1"]], [["001"], ["002"]], [["T2"]]], "固定長 先頭行、最終行、そのほか")
+    j, o = fx("1A\n2B\n1C\n2D\n", "種別,判定,項目名,桁数\n頭,1,区分,1\n,,元の行,1\n明細,2,区分,1\n,,値,1\n", to="csv"); ok(rows(o["d_頭.csv"]) == [["元の行", "区分", "元の行_2"], ["1", "1", "A"], ["3", "1", "C"]], "固定長 くり返すヘッダーと、重なる項目名")
+    j, o = fx("あA1\n", "項目名,桁数\n名,2\n番,1\n", to="csv", line=False, unit="chars"); ok(rows(o["d_データ.csv"])[1] == ["あA", "1"], "固定長 文字数で数える")
+    T, D = ("d.txt", b"1\n"), ("a.csv", "項目名,桁数\nx,1\n".encode())
+    ok([k in run(c, "fixed", fs)[0]["error"] for fs, k in (([T], "定義ファイルがありません"), ([D], "固定長ファイルがありません"), ([T, D, ("b.csv", D[1])], "決められません"))] == [True] * 3, "固定長 ファイルの過不足の案内")
+    for text, k in (("a,b\n1,2\n", "定義ファイルとして読めません"), ("項目名,桁数\n金額,x\n", "「金額」の桁数"), ("項目名,桁数\n金額,0\n", "桁数"), ("項目名,桁数,型\nx,1,日付\n", "「日付」"), ("項目名,桁数,小数\nx,1,2\n", "型を「数値」"), ("種別,項目名,桁数\nA,x,1\nB,x,1\n", "見分けられる"), ("判定,項目名,桁数\n9,x,1\n", "1桁目から1桁が「9」")):
+        ok(k in (e := fx("1\n", text)[0]["error"]), f"固定長 定義の間違い {e}")
+    ok("改行がなく" in fx("12" * 9, "項目名,桁数\nx,2\n")[0]["error"] and "2行目" in fx(b"12\n\x81\n", "項目名,桁数\nx,2\n")[0]["error"], "固定長 改行のないものと、読めない文字の案内")
     # ---- PDF ----
     import pypdfium2
     from PIL import Image
