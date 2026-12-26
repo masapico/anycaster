@@ -128,7 +128,7 @@ function load(queue) {
   lastLoad = key;
   const line = q => el("p", {}, q.name + " ", el("b", {}, q.running), "件を変換中、", el("b", {}, q.waiting), "件が待ち");
   $("#load").replaceChildren(...(offline ? [el("p", {}, "サーバーにつながりません。つながりしだい、自動で表示が戻ります。")]
-    : queue.some(q => q.running + q.waiting) ? queue.map(line) : [el("p", {}, "いま待ちはありません。すぐに変換できます。")]));
+    : queue.some(q => q.running + q.waiting) ? queue.map(line) : [el("p", {}, "待機中の変換処理はありません。すぐに変換できます。")]));
 }
 export function disconnected() { offline = true; load([]); }
 
