@@ -7,7 +7,7 @@ let data;
 while (!data) {
   try { data = await api("/api/tools"); } catch { disconnected(); await new Promise(r => setTimeout(r, 3000)); }
 }
-$("#intro").textContent = `ファイルは社内のこのサーバーだけで処理します。預けたファイルは変換が終わるとすぐに消え、結果は受け取ると消えます。受け取らない結果も${data.limits.keep}分で消えます。`;
+$("#intro").textContent = `ファイルはこのサーバー内だけで処理され、預けたファイルは変換が終わるとすぐに削除します。変換データは受け取り後に削除され、受け取らない場合も${data.limits.keep}分で削除されます。`;
 start(data, async done => {
   await poll();
   if (done && innerWidth < 1072) $("aside").scrollIntoView({ block: "start" });
