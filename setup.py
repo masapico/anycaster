@@ -88,13 +88,16 @@ def pack():
         dst = HERE / "anycaster-portable.zip"
         with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as z:
             for p in sorted(OUT.rglob("*")):
-                if p.is_file():
-                    z.write(p, Path("anycaster-portable") / p.relative_to(OUT))
+                rel = p.relative_to(OUT)
+                if p.is_file() and rel.parts[0] != "work":      # work は、起動中のサーバーの一時フォルダ
+                    z.write(p, Path("anycaster-portable") / rel)
         return dst
     cpu = {"aarch64": "arm64"}.get(platform.machine(), platform.machine())
     dst = HERE / f"anycaster-portable-{'mac' if sys.platform == 'darwin' else 'linux'}-{cpu}.tar.gz"
 
-    def anonymous(i):                           # 作った人のユーザー名を残さない
+    def anonymous(i):                           # 作った人のユーザー名と、起動中のサーバーの一時フォルダを入れない
+        if i.name.startswith("anycaster-portable/work"):
+            return None
         i.uid = i.gid = 0
         i.uname = i.gname = ""
         return i
@@ -123,34 +126,65 @@ def main():
         if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != sha:
             sys.exit(f"[中止] OCRのモデル {name} が正しくありません。download フォルダを消して、もう一度実行してください。")
 
+    (dst / "COMMIT").write_text(COMMIT, encoding="ascii")
     say("  - アプリ本体")
+    copy_app()
+    test(OUT)
+    shutil.rmtree(OUT / "work", ignore_errors=True)
+    finish("完成しました。")
+
+
+def copy_app(keep_run=False):
+    """アプリを入れ替える。なくなったファイルが残らないよう、フォルダごと作り直す。"""
+    for d in ("app", "docs", "tests"):
+        shutil.rmtree(OUT / d, ignore_errors=True)
     src = [p for d in ("app", "docs", "tests") for p in (HERE / d).rglob("*") if p.is_file() and "__pycache__" not in p.parts]
     for p in src + [HERE / f for f in ("serve.py", RUN, "README.md", "LICENSE", "requirements.txt")]:
         dst = OUT / p.relative_to(HERE)
+        if keep_run and p.name == RUN and dst.exists():
+            continue
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(p, dst)                     # 実行権限も写す
 
+
+def test(root):
     say("  - 動作試験(1〜2分)")
-    r = subprocess.run([str(PYEXE), str(OUT / "tests" / "test_all.py")], cwd=OUT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                       env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    r = subprocess.run([str(PYEXE), "-B", str(root / "tests" / "test_all.py")], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       env={**os.environ, "PYTHONIOENCODING": "utf-8", "NDLOCR_DIR": str(OUT / "ndlocr-lite")})
     last = r.stdout.decode("utf-8", "replace").strip().splitlines()[-15:]
     if r.returncode:
         sys.exit("[中止] 試験に合格しませんでした。\n" + "\n".join(last))
     say("    " + last[-1])
 
+
+def finish(msg):
     say("  - 持ち込み用ファイル")
     for d in OUT.rglob("__pycache__"):
         shutil.rmtree(d, ignore_errors=True)
-    shutil.rmtree(OUT / "work", ignore_errors=True)
     made = pack()
-    say(f"\n完成しました。このPCで使うときは、anycaster-portable フォルダの {RUN} を実行してください。\n"
+    say(f"\n{msg}このPCで使うときは、anycaster-portable フォルダの {RUN} を実行してください。\n"
         f"閉域のサーバーで使うときは、{made.name}({made.stat().st_size >> 20}MB)を移し、展開して {RUN} を実行してください。")
+
+
+def update():
+    """ダウンロードせずに、アプリだけを入れ替える。試験に合格するまで、今の環境には触らない。"""
+    read = lambda p: p.read_text(encoding="utf-8") if p.is_file() else ""
+    commit = read(OUT / "ndlocr-lite" / "COMMIT")       # この印がない古い環境は、そのまま使えるとみなす
+    if read(HERE / "requirements.txt") != read(OUT / "requirements.txt") or commit not in ("", COMMIT):
+        sys.exit("[中止] ライブラリか NDLOCR-Lite の版が変わっているため、アプリだけの入れ替えでは動きません。\n"
+                 "anycaster-portable フォルダを消して、setup を最初から実行してください(download フォルダは残してかまいません)。")
+    test(HERE)
+    say("  - アプリ本体")
+    copy_app(keep_run=True)
+    if read(OUT / RUN) != read(HERE / RUN):
+        say(f"    {RUN} は、設定を残すため入れ替えていません(新しいものと中身が違います)。")
+    finish("アプリを入れ替えました。起動中のときは、一度止めて起動し直してください。\n")
 
 
 try:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
-    main()
+    update() if sys.argv[3:] == ["update"] else main()
 except urllib.error.URLError as e:
     sys.exit(f"[中止] ダウンロードできませんでした: {e.reason}\n社内プロキシが必要な場合は、先に  {'set' if WIN else 'export'} HTTPS_PROXY=http://プロキシ:ポート  を実行してください。")
 except subprocess.CalledProcessError:

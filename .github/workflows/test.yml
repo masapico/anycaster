@@ -20,8 +20,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
       - name: setup.sh
         if: runner.os != 'Windows'
-        run: ./setup.sh
+        run: ./setup.sh && ./setup.sh update
       - name: setup.bat
         if: runner.os == 'Windows'
         shell: cmd
-        run: setup.bat < nul
+        run: call setup.bat < nul && call setup.bat update < nul

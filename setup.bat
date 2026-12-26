@@ -8,9 +8,15 @@ set URL=https://www.python.org/ftp/python/%PYVER%/%NAME%
 set OUT=%~dp0anycaster-portable
 set DL=%~dp0download
 
+if /i "%~1"=="update" goto update
+if not "%~1"=="" (
+  echo Usage: setup.bat  or  setup.bat update
+  goto fail
+)
 if exist "%OUT%" (
   echo [STOP] Folder already exists: "%OUT%"
-  echo        Delete it and run setup.bat again.
+  echo        To replace only the application, run: setup.bat update
+  echo        To rebuild everything, delete the folder and run setup.bat again.
   goto fail
 )
 if not exist "%DL%" mkdir "%DL%"
@@ -36,6 +42,23 @@ if errorlevel 1 powershell -NoProfile -Command "Expand-Archive -Force '%DL%\%NAM
 
 echo [2/2] Building the environment
 "%OUT%\python\python.exe" "%~dp0setup.py" "%OUT%" "%DL%"
+if errorlevel 1 goto fail
+echo.
+pause
+exit /b 0
+
+:update
+if not exist "%OUT%\python\python.exe" (
+  echo [STOP] Environment not found. Run setup.bat first.
+  goto fail
+)
+"%OUT%\python\python.exe" -V | findstr /e /c:"Python %PYVER%" >nul
+if errorlevel 1 (
+  echo [STOP] The Python version has changed. Delete the anycaster-portable folder and run setup.bat again.
+  goto fail
+)
+echo Updating the application
+"%OUT%\python\python.exe" "%~dp0setup.py" "%OUT%" "%DL%" update
 if errorlevel 1 goto fail
 echo.
 pause

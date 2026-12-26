@@ -24,7 +24,7 @@ anycaster-portable/python/bin/python3 tests/test_all.py          # すべて
 anycaster-portable/python/bin/python3 tests/test_all.py main new # OCR以外(速い)
 ```
 
-`./run.sh` は `anycaster-portable` の中にコピーされたアプリを動かします。ソースの変更は反映されません。
+`./run.sh` は `anycaster-portable` の中にコピーされたアプリを動かします。ソースの変更は、`./setup.sh update`(Windows は `setup.bat update`)で反映します。ダウンロードはしません。
 
 ## 変換を足す
 

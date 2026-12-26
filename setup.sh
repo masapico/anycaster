@@ -1,5 +1,6 @@
 #!/bin/bash
 # Mac / Linux 用。Pythonを含む実行環境を anycaster-portable に作る。管理者権限は要らない。
+# ./setup.sh update とすると、ダウンロードせずにアプリだけを入れ替える。
 set -euo pipefail
 cd "$(dirname "$0")"
 PYVER=3.13.18
@@ -8,6 +9,19 @@ OUT="$PWD/anycaster-portable"
 DL="$PWD/download"
 
 stop() { printf '[中止] %s\n' "$@" >&2; exit 1; }
+
+case "${1:-}" in
+  "") ;;
+  update)
+    [ -x "$OUT/python/bin/python3" ] || stop "実行環境がありません。先に ./setup.sh を実行してください。"
+    case "$("$OUT/python/bin/python3" -V)" in
+      "Python $PYVER") ;;
+      *) stop "Python の版が変わっているため、アプリだけの入れ替えはできません。" "anycaster-portable フォルダを消して、./setup.sh を実行してください。" ;;
+    esac
+    echo "アプリを入れ替えています"
+    exec "$OUT/python/bin/python3" -I setup.py "$OUT" "$DL" update ;;
+  *) stop "使い方: ./setup.sh または ./setup.sh update" ;;
+esac
 
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64)               TARGET=aarch64-apple-darwin;      SHA=d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8 ;;
@@ -23,7 +37,7 @@ NAME="cpython-$PYVER+$TAG-$TARGET-install_only_stripped.tar.gz"
 URL="https://github.com/astral-sh/python-build-standalone/releases/download/$TAG/${NAME/+/%2B}"
 
 command -v curl >/dev/null || stop "curl が必要です。"
-[ ! -e "$OUT" ] || stop "既にフォルダがあります: $OUT" "消してから、もう一度実行してください。"
+[ ! -e "$OUT" ] || stop "既にフォルダがあります: $OUT" "アプリだけを新しくするなら  ./setup.sh update  を実行してください。" "最初から作り直すなら、フォルダを消してから実行してください。"
 mkdir -p "$DL"
 
 echo "[1/2] Python $PYVER をダウンロードしています"
