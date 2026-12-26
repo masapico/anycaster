@@ -1,4 +1,4 @@
-"""AnyCaster — 社内向けファイル変換サーバー。"""
+"""AnyCaster — ファイル変換サーバー。"""
 import json
 import re
 import secrets

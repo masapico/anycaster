@@ -159,7 +159,7 @@ const views = {
     const again = k ? [...k.values()] : [];
     return [el("p", {}, "受け取り済みです。サーバーからは消えました。"),
       ...again.map(f => btn(`${f.name} をもう一度保存`, "outline", "sm", () => save(f.blob, f.name))),
-      !window.isSecureContext && again.some(f => /\.(zip|xlsx|pdf)$/i.test(f.name)) ? banner("info-1", "「安全にダウンロードできません」と出たら、ブラウザのダウンロード欄で「保存」または「保持」を選んでください。社内のhttp接続のため出る表示です。") : null,
+      !window.isSecureContext && again.some(f => /\.(zip|xlsx|pdf)$/i.test(f.name)) ? banner("info-1", "「安全にダウンロードできません」と出たら、ブラウザのダウンロード欄で「保存」または「保持」を選んでください。http接続のため出る表示です。") : null,
       k ? el("p", { className: "note" }, "このページを閉じるまで保存し直せます。") : null];
   },
 };

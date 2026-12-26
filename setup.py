@@ -186,6 +186,6 @@ try:
         sys.stdout.reconfigure(errors="replace")
     update() if sys.argv[3:] == ["update"] else main()
 except urllib.error.URLError as e:
-    sys.exit(f"[中止] ダウンロードできませんでした: {e.reason}\n社内プロキシが必要な場合は、先に  {'set' if WIN else 'export'} HTTPS_PROXY=http://プロキシ:ポート  を実行してください。")
+    sys.exit(f"[中止] ダウンロードできませんでした: {e.reason}\nプロキシが必要な場合は、先に  {'set' if WIN else 'export'} HTTPS_PROXY=http://プロキシ:ポート  を実行してください。")
 except subprocess.CalledProcessError:
     sys.exit("[中止] ライブラリを取得できませんでした。上の表示を確認してください。")
