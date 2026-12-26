@@ -129,14 +129,14 @@ class Normalize(Tool):
         total, removed, done = Counter(), 0, 0
         want = [c.strip() for c in re.split(r"[,、，]", opts["columns"]) if c.strip()]
         if want and not opts["header"]:
-            raise UserError("列を見出しで選ぶときは、「最初の行は見出しなので変えない」をオンにしてください。")
+            raise UserError("列を見出しで選ぶときは、「最初の行は見出しなので変えない」をオンにしてください。", "入力", "columns")
         for i, f in enumerate(files):
             job.progress(i, len(files), f.name)
             fx = Fixer(opts)
             try:
                 removed += (self.text if f.suffix.lower() == ".txt" else self.table)(job, f, opts, fx, want)
             except UserError as e:
-                job.warn(f"{e} 変換していません。")
+                job.skip(e, " 変換していません。")
                 continue
             done += 1
             total += fx.hit
@@ -163,7 +163,7 @@ class Normalize(Tool):
         if want:
             names = [h.strip() for h in head]
             if lack := [c for c in want if c not in names]:
-                raise UserError(f"{f.name}: 「{'」「'.join(lack)}」という列がありません。あるのは {'、'.join(names[:12])} です。")
+                raise UserError(f"{f.name}: 「{'」「'.join(lack)}」という列がありません。あるのは {'、'.join(names[:12])} です。", "入力", "columns")
             cols = {k for k, h in enumerate(names) if h in want}
         first = 2 if head else 1
         out = []

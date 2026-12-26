@@ -1,14 +1,16 @@
 """python tests/test_all.py で実行。サーバーを起動せずに全機能をHTTP経由と同じ経路で試験する。
-後ろに main、new(表データ、PDF、Markdown、表記、Office)、ocr のどれかを付けると、その部分だけを試験する。"""
+後ろに main、new(表データ、PDF、Markdown、表記、Office)、usage(入力の確かめと利用記録)、ocr のどれかを付けると、その部分だけを試験する。"""
 import csv, datetime as dt, io, json, os, sys, tempfile, time, zipfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 WORK = Path(tempfile.mkdtemp())
 os.environ["ANYCASTER_WORK"] = str(WORK)
+LOGS = Path(tempfile.mkdtemp())       # 利用記録。使っているサーバーの記録に混ぜない
+os.environ.update(ANYCASTER_LOG_DIR=str(LOGS), ANYCASTER_LOG_MONTHS="12")
 import openpyxl
 from fastapi.testclient import TestClient
 from app.main import app
-from app import config, core
+from app import config, core, usage
 import contextlib, shutil, threading
 log = io.StringIO()
 
@@ -364,7 +366,7 @@ def test_new(c):
     j, o = run(c, "pdf", [("a.pdf", mk("A", 3)), ("x.pdf", mk("X", 1))], action="number", style="total", start="５", first="2")
     ok([t.split() for t in pg(o["a_番号付き.pdf"])] == [["A1"], ["A2", "5", "/", "6"], ["A3", "6", "/", "6"]] and "x.pdf" in j["warnings"][0], "PDF 表紙を飛ばし、最初の番号を変える")
     j, o = run(c, "pdf", [("b.pdf", B)], action="arrange", order=[[0, 1, 90], [0, 0, 0]], numbers=True); ok([t.split() for t in pg(o["並べ替え.pdf"])] == [["B2", "1"], ["B1", "2"]], "PDF 並べ替えた後の順に番号")
-    ok(all(k in run(c, "pdf", [("b.pdf", B)], action="number", **{n: v})[0]["error"] for n, v, k in (("margin", "x", "距離"), ("margin", "200", "大きすぎ"), ("start", "", "最初の番号"), ("first", "0", "1以上"))), "PDF 番号の指定の間違い")
+    ok("大きすぎ" in run(c, "pdf", [("b.pdf", B)], action="number", margin="200")[0]["error"] and all(k in run(c, "pdf", [("b.pdf", B)], action="number", **{n: v})[0]["detail"] for n, v, k in (("margin", "x", "距離"), ("start", "", "最初の番号"), ("first", "0", "1以上"))), "PDF 番号の指定の間違い")
     # ---- PDFのMarkdown化 ----
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.cidfonts import UnicodeCIDFont
@@ -458,6 +460,70 @@ def test_new(c):
     for x in c.get("/api/state").json()["mine"]: c.delete("/api/jobs/" + x["id"])
 
 
+def test_usage(c):
+    from pypdf import PdfWriter
+    def logged():
+        b = b"".join(p.read_bytes() for p in LOGS.glob("*.csv"))
+        return b.decode("utf-8-sig"), list(csv.DictReader(io.StringIO(b.decode("utf-8-sig"))))
+    def last(): return logged()[1][-1]
+    def blanks(n):
+        w, b = PdfWriter(), io.BytesIO()
+        for _ in range(n): w.add_blank_page(200, 200)
+        w.write(b); return b.getvalue()
+    two = [("b.pdf", blanks(2))]
+    # ---- 入力の確かめ ----
+    row = lambda v: core.problem(next(f for f in core.TOOLS["excel"].fields if f["name"] == "header"), dict(header=v))
+    ok([bool(row(v)) for v in ("", " ", "0", "3", "3-4", "3〜4", "３−４", " 3 ～ 4 ", "3ー4", "3-3")] == [False] * 10, "見出しの行 いろいろな横線と全角を受け付ける")
+    ok(all(row(v) for v in ("5-3", "0-3", "3-", "x", "3,4", "1 2", "-3", "10-9")), "見出しの行 逆順などを断る")
+    ask = lambda **o: run(c, "pdf", two, **o)[0]
+    ok(all("ページ" in ask(action="extract", pages=v).get("detail", "") for v in ("", " ", "2-1", "0", "1-2-3", "a", "1,,2")), "ページ 空欄、逆順、0ページを受付で断る")
+    ok(all(ask(action="extract", pages=v)["state"] == "done" for v in ("1−2", "１〜２", "2、1", "2-", "1, 2,")), "ページ いろいろな書き方を受け付ける")
+    ok(ask(action="merge", every="x", pages="x", margin="x")["state"] == "done" and ask(action="rotate", pages="")["state"] == "done", "使わない欄では断らず、必須でない欄は空欄でよい")
+    ok(all("何ページごと" in ask(action="split", every=v)["detail"] for v in ("0", "", "100000", "1.5", "-1")), "何ページごとに分けるか")
+    f = next(f for t in c.get("/api/tools").json()["tools"] if t["id"] == "pdf" for f in t["fields"] if f["name"] == "pages")
+    ok(f["check"]["pattern"] and f["required"] == {"action": ["extract"]}, "規則を画面に渡す")
+    # ---- 利用記録 ----
+    ask(action="extract", pages="2-1"); r = last()
+    ok([r[k] for k in ("種別", "機能", "設定", "結果", "分類", "欄", "入力値", "形式", "件数")] == ["受付前", "pdf", "action=extract", "受付不可", "入力", "pages", "「2-1」", "pdf:1", "1"], f"記録 受付で断った入力 {r}")
+    ask(action="extract", pages="9"); r = last()
+    ok([r[k] for k in ("種別", "結果", "分類", "欄", "入力値")] == ["変換", "エラー", "入力", "pages", "「9」"] and r["場所"].startswith("f_pdf.py:pick:") and "action=extract" in r["設定"], f"記録 まとめのエラーではなく、もとの原因が残る {r}")
+    ask(action="merge"); r = last(); ok(r["結果"] == "完了" and r["分類"] == "" and r["設定"] == "action=merge" and r["利用者"].startswith("u"), f"記録 完了 {r}")
+    run(c, "pdf", [("極秘の名前.pdf", b"zzz")] + two, action="text"); run(c, "pdf", [("極秘の名前.pdf", b"zzz"), ("c.pdf", blanks(3))], action="split"); r = last()
+    ok([r[k] for k in ("結果", "分類", "件数")] == ["一部失敗", "ファイル", "2"] and "open_pdf" in r["場所"], f"記録 一部失敗 {r}")
+    run(c, "normalize", [("極秘の名前.csv", "秘密の列,b\n秘密の値,2\n".encode())], columns="山田太郎"); r = last()
+    ok([r[k] for k in ("結果", "分類", "欄", "入力値")] == ["エラー", "入力", "columns", "4字(漢字)"], f"記録 文字の欄は字数と種類だけ {r}")
+    run(c, "xml", [("極秘の名前.xml", b"<a><himitsu><b>1</b></himitsu></a>")], record="nai"); ok(last()["入力値"] == "3字(英字)", "記録 要素名の原文を残さない")
+    d = usage.describe
+    ok([d(v, True) for v in ("1-3", "１−３、５", "7.5", "")] == ["「1-3」", "「1-3,5」", "「7.5」", "(空欄)"], "記録 数字の欄は原文")
+    ok(all("「" not in d(v, True) for v in ("12345678", "山田", "090-1234-5678", "1980/01/02", "1980-01-02", "1234 5678", "3 山田", "1," * 30)), "記録 電話番号や日付、ほかの文字は原文を残さない")
+    c.post("/api/jobs", data=dict(tool="excel"), files=[("files", ("報告.極秘の名前", b"x"))]); time.sleep(.2); ok(last()["形式"] == "その他:1", "記録 知らない拡張子を書かない")
+    class Bad(core.Tool):
+        id, name, accept = "bad", "試験", (".txt",)
+        def run(self, ctx, files, opts): raise KeyError("極秘の名前")
+    core.TOOLS["bad"] = Bad(); run(c, "bad", [("a.txt", b"x")]); r = last(); del core.TOOLS["bad"]
+    ok(r["分類"] == "想定外" and r["場所"].startswith("KeyError test_all.py:run:"), f"記録 想定外 {r}")
+    keep, config.MAX_UPLOAD_MB = config.MAX_UPLOAD_MB, 0
+    ok(c.post("/api/jobs", data=dict(tool="pdf"), files=[("files", two[0])]).status_code == 413 and [last()[k] for k in ("分類", "欄", "場所")] == ["上限", "容量", "413"], "記録 容量の超過"); config.MAX_UPLOAD_MB = keep
+    keep, config.MAX_QUEUE = config.MAX_QUEUE, 0
+    ok("混み合って" in ask(action="merge")["detail"] and [last()[k] for k in ("分類", "場所", "機能")] == ["混雑・容量", "503", "pdf"], "記録 混雑"); config.MAX_QUEUE = keep
+    # ---- 画面で止めた分 ----
+    tell = lambda **d: c.post("/api/blocked", json=d).status_code
+    ok(tell(tool="pdf", field="pages", value="3-1") == 204 and [last()[k] for k in ("欄", "入力値", "場所")] == ["pages", "「3-1」", "画面"], "画面で止めた入力")
+    ok(tell(tool="pdf", limit="容量", count=3, kb=400000) == 204 and [last()[k] for k in ("分類", "欄", "件数", "合計KB")] == ["上限", "容量", "3", "400000"], "画面で止めた容量")
+    n = len(logged()[1])
+    ok([tell(tool="pdf", field="極秘の名前", value="1"), tell(tool="normalize", field="columns", value="極秘の名前"), tell(limit="容量", count="極秘の名前", kb=1), tell(tool="pdf", field="pages", value="1" * 3000), tell(tool=["pdf"], field="pages", value="1")] == [400, 400, 400, 413, 400] and len(logged()[1]) == n, "画面からの記録に、決めていない内容を入れられない")
+    text = logged()[0]; ok(not any(w in text for w in ("極秘", "秘密", "himitsu", "nai", "山田", "b.pdf", c.cookies["anycaster_browser"])), "記録 ファイル名、列名、要素名、Cookieが残らない")
+    # ---- 書けないとき、消すとき ----
+    keep, config.LOG_DIR = config.LOG_DIR, LOGS / "file" / "x"; (LOGS / "file").write_text("")
+    ok(ask(action="merge")["state"] == "done" and len(usage._waiting) == 1 and "利用記録を書けません" in log.getvalue(), "記録を書けなくても変換できる")
+    config.LOG_DIR = keep; usage.flush(); ok(len(logged()[1]) == n + 1 and not usage._waiting, "書けるようになると足される")
+    now = time.localtime(); ago = lambda k: LOGS / f"usage-{(now.tm_year * 12 + now.tm_mon - 1 - k) // 12}-{(now.tm_year * 12 + now.tm_mon - 1 - k) % 12 + 1:02}.csv"
+    ago(12).write_text(""); ago(13).write_text(""); (LOGS / "usage-memo.csv").write_text(""); usage.purge()
+    ok(ago(12).exists() and not ago(13).exists() and ago(0).exists() and (LOGS / "usage-memo.csv").exists(), "古い月だけを消す"); ago(12).unlink()
+    keep, config.LOG_MONTHS = config.LOG_MONTHS, 0; ask(action="merge"); usage.purge(); ok(len(logged()[1]) == n + 1 and ago(0).exists(), "0なら記録も掃除もしない"); config.LOG_MONTHS = keep
+    for x in c.get("/api/state").json()["mine"]: c.delete("/api/jobs/" + x["id"])
+
+
 def test_ocr(c):
     if next(t for t in c.get("/api/tools").json()["tools"] if t["id"] == "ocr")["unavailable"]:
         raise SystemExit('NG: NDLOCR-Liteがありません')
@@ -489,10 +555,11 @@ def test_ocr(c):
             doc = pypdfium2.PdfDocument(o[n]); ok(len(doc) == pg and "購入" in doc[pg - 1].get_textpage().get_text_range(), f"OCR {n} が検索できる")
         ok(len(json.loads(o["控え.json"])["pages"]) == 2 and any("壊れ.pdf" in w for w in j["warnings"]), "OCR JSONと壊れたPDFの報告")
 SKIPPED = []
-PARTS = dict(main=test_main, new=test_new, ocr=test_ocr)
+PARTS = dict(main=test_main, new=test_new, usage=test_usage, ocr=test_ocr)
 with contextlib.redirect_stderr(log), TestClient(app) as client:
     for part in sys.argv[1:] or PARTS:
         PARTS[part](client)
 ok(not list(WORK.iterdir()), "止めると一時フォルダごと消える")
 shutil.rmtree(WORK, ignore_errors=True)
+shutil.rmtree(LOGS, ignore_errors=True)
 print(f"全{N}項目 合格" + "".join(f"({s})" for s in SKIPPED))

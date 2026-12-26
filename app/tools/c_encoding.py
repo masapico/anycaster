@@ -34,13 +34,13 @@ class Encoding(Tool):
             data = f.read_bytes()
             src, sure = (opts["from"], True) if opts["from"] != "auto" else detect(data)
             if src is None:
-                job.warn(f"{f.name}: 文字コードを判定できません。テキストではないか、途中で壊れています。変換していません。")
+                job.skip(f"{f.name}: 文字コードを判定できません。テキストではないか、途中で壊れています。変換していません。")
                 continue
             try:
                 text = data.decode("utf-8-sig" if src == "utf-8" else src)
             except UnicodeDecodeError as e:
                 line = data[:e.start].count(b"\n") + 1
-                job.warn(f"{f.name}: {LABEL[src]}として読めない部分が{line}行目にあります。変換していません。")
+                job.skip(f"{f.name}: {LABEL[src]}として読めない部分が{line}行目にあります。変換していません。")
                 continue
             if not sure:
                 job.warn(f"{f.name}: {LABEL[src]}と判定しましたが、確実ではありません。中身を確かめてください。")
@@ -54,6 +54,7 @@ class Encoding(Tool):
                     text = _HTML.sub(lambda m: m[1] + _DECL[to], text, count=1)
             out = encode_file(job, f.name, text, to, opts["missing"])
             if out is None:
+                job.miss()
                 continue
             job.out(f.name).write_bytes(out)
             kinds[LABEL[src]] = kinds.get(LABEL[src], 0) + 1

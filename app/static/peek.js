@@ -3,10 +3,11 @@ import { api, bar, btn, el, unreadable, upload } from "./api.js";
 
 const HEAD = 256 * 1024;        // CSVは冒頭だけを送る。Excelは全体がないと開けない
 const KINDS = /\.(xlsx|xlsm|xls|csv|tsv)$/i;
-let mb = 0, onclose = () => {};
+let mb = 0, passes = () => true, onclose = () => {};
 
-export function start(limits, close) {
+export function start(limits, check, close) {
   mb = limits.mb;
+  passes = check;
   onclose = close;
 }
 
@@ -146,6 +147,7 @@ export function trial(tool, opts, files, busy) {
   drawTrial();
 }
 async function tryIt() {
+  if (!passes()) return;
   const me = test = { work: { percent: 0, text: "送信中", stop() {} } };
   testKey = now.tool.id + now.opts;
   testFile = target;

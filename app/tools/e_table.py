@@ -164,10 +164,10 @@ class Table(Tool):
             try:
                 tables = self.read(job, f, opts)
             except UserError as e:
-                job.warn(f"{e} 変換していません。")
+                job.skip(e, " 変換していません。")
                 continue
             if not tables:
-                job.warn(f"{f.name}: 表がありません。")
+                job.skip(f"{f.name}: 表がありません。")
                 continue
             done += 1
             book = []

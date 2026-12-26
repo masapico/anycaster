@@ -83,7 +83,7 @@ main .dads-disclosure .group{margin-top:.75rem}
 .carried{margin:0 0 1rem;padding:.75rem 1rem;border-radius:.5rem;background:var(--color-key-50);overflow-wrap:anywhere}
 .lost .pv{max-height:12rem;background:var(--color-neutral-white)}.lost .dads-table{white-space:normal;overflow-wrap:anywhere}.lost th{white-space:nowrap}.lost small{display:block;color:var(--color-neutral-solid-gray-600)}
 /* 用語の説明 */
-.dads-form-control-label>.caution{grid-row:4}.dads-form-control-label>.about{grid-row:5}.about{margin-top:.5rem;font-size:.875rem}.about summary{width:fit-content;color:var(--color-key-900);text-decoration:underline;text-underline-offset:.2em}.about p{margin:.5rem 0 0;max-width:40rem}
+.dads-form-control-label>.caution,.dads-form-control-label>.err{grid-row:4;margin-top:.5rem}.dads-form-control-label>.about{grid-row:5}.about{margin-top:.5rem;font-size:.875rem}.about summary{width:fit-content;color:var(--color-key-900);text-decoration:underline;text-underline-offset:.2em}.about p{margin:.5rem 0 0;max-width:40rem}
 .caution{margin:.5rem 0 0;padding:.5rem .75rem;max-width:40rem;font-size:.875rem;border-left:.25rem solid var(--color-primitive-yellow-900);background:var(--color-neutral-solid-gray-50)}
 .about summary:focus-visible,.guide a:focus-visible,.tohelp:focus-visible{outline:4px solid var(--color-neutral-black);outline-offset:2px;background:var(--color-primitive-yellow-300)}
 a{color:var(--color-key-900)}.tools{display:flex;align-items:center;gap:.5rem 1.5rem;flex-wrap:wrap}

@@ -2,11 +2,10 @@
 import datetime as dt
 import math
 import re
-import unicodedata
 import zipfile
 from statistics import median
 
-from ..core import Tool, UserError, field, log_error, register
+from ..core import Tool, UserError, field, log_error, register, tidy
 from ..textio import ENCODINGS, NOTES, QUOTES, preview, warn_formula, write_csv
 
 
@@ -53,7 +52,7 @@ def check(path):
     except Exception as e:
         raise broken(path, e)
     if size > 1 << 30:
-        raise UserError(f"{path.name}: 中身が大きすぎます(展開後1GB超)。")
+        raise UserError(f"{path.name}: 中身が大きすぎます(展開後1GB超)。", "上限")
     return "xlsx"
 
 
@@ -237,7 +236,7 @@ class ExcelCsv(Tool):
         field("encoding", "CSVの文字コード", "select", "utf-8-sig", ENCODINGS[:3], notes=NOTES, topic="encoding"),
         field("delimiter", "値の区切り", "select", "comma", [("comma", "カンマ(CSV)"), ("tab", "タブ(TSV)")]),
         field("quote", "値を「\"」で囲む", "select", "minimal", QUOTES),
-        field("header", "見出しの行", "text", "", help="空欄なら自動で探します。違っていたら、手順1の「中身を見る」で行番号を確かめ、「3」や、2段なら「3-4」のように行番号を入れてください。「0」は見出しなしです。"),
+        field("header", "見出しの行", "text", "", check="row", help="空欄なら自動で探します。違っていたら、手順1の「中身を見る」で行番号を確かめ、「3」や、2段なら「3-4」のように行番号を入れてください。「0」は見出しなしです。"),
         field("fill", "結合セルの値を、結合していた全部のセルに入れる", "bool", True, advanced=True),
         field("blank", "空の行と列を取り除く", "bool", True, advanced=True),
         field("trim", "前後の空白と、セルの中の改行を取り除く", "bool", True, advanced=True),
@@ -248,15 +247,13 @@ class ExcelCsv(Tool):
     def run(self, job, files, opts):
         made, tab = 0, opts["delimiter"] == "tab"
         ext = ".tsv" if tab else ".csv"
-        m = re.fullmatch(r"\s*(\d+)\s*(?:[-~ー～]\s*(\d+))?\s*", unicodedata.normalize("NFKC", opts["header"]))
-        if opts["header"].strip() and not m:
-            raise UserError("「見出しの行」は、3 や 3-4 のように行番号で入れてください。")
+        m = re.fullmatch(r"(\d+)(?:-(\d+))?", tidy(opts["header"]))        # 書き方は受付のときに確かめてある。空欄なら None
         for i, f in enumerate(files):
             job.progress(i, len(files), f.name)
             try:
                 sheets = load(f)
             except UserError as e:
-                job.warn(str(e))
+                job.skip(e)
                 continue
             many = sum(1 for s in sheets if s[2]) > 1
             for s in sheets:

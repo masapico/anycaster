@@ -4,6 +4,7 @@
 # export PORT=8000
 # export HOST=127.0.0.1               # このPCだけで使うとき
 # export ANYCASTER_KEEP_MINUTES=30
+# export ANYCASTER_LOG_MONTHS=12     # 利用記録を残す月数。0 なら記録しない
 # export ANYCASTER_MAX_UPLOAD_MB=300
 # export ANYCASTER_MAX_OCR_PAGES=300
 cd "$(dirname "$0")" || exit 1

@@ -12,9 +12,10 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as AnyHTTPException
 from starlette.requests import ClientDisconnect
 
-from . import config, core
+from . import config, core, usage
 from . import tools as _tools  # noqa: F401  機能の登録
 
 STATIC = Path(__file__).parent / "static"
@@ -31,18 +32,32 @@ async def lifespan(app):
 app = FastAPI(title="AnyCaster", docs_url=None, redoc_url=None, lifespan=lifespan)
 
 
+class Refused(HTTPException):
+    """受け付けられないときの返事。kind と field は利用記録に書く分類と欄。"""
+    def __init__(self, status, detail, kind="そのほか", field="", value="", settings=""):
+        super().__init__(status, detail)
+        self.kind, self.field, self.value, self.settings = kind, field, value, settings
+
+
+def refused(request, kind, **row):
+    usage.record(**{"利用者": usage.who(owner(request)), "種別": "受付前", "結果": "受付不可", "分類": kind, **row})
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
     if request.method == "POST":
         n = request.headers.get("content-length", "")
         if not n.isdigit():
+            await run_in_threadpool(refused, request, "そのほか", 場所="411")
             return JSONResponse({"detail": "送信サイズが分からないため受け付けられません。"}, 411)
         if int(n) > config.MAX_UPLOAD_MB << 20:
+            await run_in_threadpool(refused, request, "上限", 欄="容量", 合計KB=-(-int(n) // 1024), 場所="413")
             return JSONResponse({"detail": f"1回に出せるのは合計{config.MAX_UPLOAD_MB}MBまでです。分けて出してください。"}, 413)
     if request.method in ("POST", "DELETE"):    # httpでは sec-fetch-site が付かないため Origin で確かめる
         origin = request.headers.get("origin")
         hosts = {request.headers.get("host"), request.headers.get("x-forwarded-host")}
         if origin and urlsplit(origin).netloc not in hosts:
+            await run_in_threadpool(refused, request, "そのほか", 場所="403")
             return JSONResponse({"detail": "ほかのサイトからの送信は受け付けません。"}, 403)
     r = await call_next(request)
     r.headers["X-Content-Type-Options"] = "nosniff"
@@ -85,7 +100,7 @@ def help_page():
 
 @app.get("/api/tools")
 def tools():
-    return dict(limits=dict(mb=config.MAX_UPLOAD_MB, files=config.MAX_FILES, keep=config.KEEP_MINUTES),
+    return dict(limits=dict(mb=config.MAX_UPLOAD_MB, files=config.MAX_FILES, keep=config.KEEP_MINUTES, log=config.LOG_MONTHS > 0),
                 tools=[dict(id=t.id, name=t.name, short=t.short or t.name, group=t.group, summary=t.summary, topic=t.topic, accept=t.accept, fields=t.fields, trial=t.trial, unavailable=t.available())
                        for t in core.TOOLS.values() if not t.hidden])
 
@@ -101,10 +116,10 @@ def read_options(tool, raw):
         given = json.loads(raw or "{}")
         assert isinstance(given, dict)
     except (ValueError, AssertionError):
-        raise HTTPException(400, "options は JSON のオブジェクトで指定してください。")
+        raise Refused(400, "options は JSON のオブジェクトで指定してください。", "入力")
     known = {f["name"] for f in tool.fields}
     if bad := set(given) - known:
-        raise HTTPException(400, f"知らない指定です: {'、'.join(map(str, bad))}。使えるのは {'、'.join(sorted(known))}")
+        raise Refused(400, f"知らない指定です: {'、'.join(map(str, bad))}。使えるのは {'、'.join(sorted(known))}", "入力")
     out = {}
     for f in tool.fields:
         v, allowed = given.get(f["name"], f["default"]), [o["value"] for o in f["options"]]
@@ -112,37 +127,55 @@ def read_options(tool, raw):
               "bool": lambda: isinstance(v, bool), "text": lambda: isinstance(v, str) and len(v) <= 200,
               "pages": lambda: is_order(v)}[f["type"]]()
         if not ok:
-            raise HTTPException(400, f"「{f['label']}」({f['name']})の指定が正しくありません。")
+            raise Refused(400, f"「{f['label']}」({f['name']})の指定が正しくありません。", "入力", f["name"])
         out[f["name"]] = v
+    for f in tool.fields:                       # 使わない欄の値では断らない
+        if f["check"] and core.used(f, out) and (why := core.problem(f, out)):
+            raise Refused(400, f"「{f['label']}」({f['name']})は、{why}", "入力", f["name"], usage.describe(out[f["name"]], True), usage.settings(tool, out))
     return out
 
 
 @app.post("/api/jobs", status_code=202)
 async def create(request: Request, response: Response):
+    seen = {}                                   # 断ったときに記録する、分かっている所まで
+    try:
+        return await accept(request, response, seen)
+    except AnyHTTPException as e:
+        kind = getattr(e, "kind", "上限" if "Too many files" in str(e.detail) else "そのほか")
+        row = {"欄": getattr(e, "field", ""), "入力値": getattr(e, "value", ""), "設定": getattr(e, "settings", ""), "場所": str(e.status_code), **seen}
+        if isinstance(e.__cause__, ClientDisconnect):
+            row["結果"] = "取り消し"
+        await run_in_threadpool(refused, request, kind, **row)
+        raise
+
+
+async def accept(request, response, seen):
     try:
         form = await request.form(max_files=config.MAX_FILES + 1, max_fields=20)
-    except ClientDisconnect:                    # 送信の途中でやめた。異常ではないのでログに出さない
-        raise HTTPException(400, "送信が途中で終わりました。")
+    except ClientDisconnect as e:               # 送信の途中でやめた。異常ではないので、エラーとしては扱わない
+        raise Refused(400, "送信が途中で終わりました。") from e
     try:
         tool = core.TOOLS.get(str(form.get("tool")))
         if not tool:
-            raise HTTPException(404, "その機能はありません。")
-        if why := tool.available():
-            raise HTTPException(503, why)
-        opts = read_options(tool, form.get("options"))
+            raise Refused(404, "その機能はありません。")
         ups = [u for u in form.getlist("files") if hasattr(u, "filename") and u.filename]
+        seen.update({"機能": tool.id, "件数": len(ups), "形式": usage.formats(u.filename for u in ups), "合計KB": -(-sum(u.size or 0 for u in ups) // 1024)})
+        if why := tool.available():
+            raise Refused(503, why)
+        opts = read_options(tool, form.get("options"))
+        seen["設定"] = usage.settings(tool, opts)
         if not ups:
-            raise HTTPException(400, "ファイルを選んでください。")
+            raise Refused(400, "ファイルを選んでください。", "入力")
         trial = form.get("trial") == "1"
         if trial:
             if tool.trial is None or any(opts[k] not in v for k, v in tool.trial.items()):
-                raise HTTPException(400, "この変換と指定では、変換後を先に確かめられません。")
+                raise Refused(400, "この変換と指定では、変換後を先に確かめられません。", "入力")
             if len(ups) != 1 or ups[0].filename.lower().endswith(".zip"):
-                raise HTTPException(400, "変換後を先に確かめられるのは、ZIPではないファイル1件だけです。")
+                raise Refused(400, "変換後を先に確かめられるのは、ZIPではないファイル1件だけです。", "入力")
         if sum(j.state in ("waiting", "running") for j in core.JOBS.values()) >= config.MAX_QUEUE:
-            raise HTTPException(503, "混み合っています。少し待ってから出してください。")
+            raise Refused(503, "混み合っています。少し待ってから出してください。", "混雑・容量")
         if shutil.disk_usage(core.RUN).free < (config.MAX_UPLOAD_MB * 4) << 20:
-            raise HTTPException(507, "サーバーの空き容量が足りません。管理者に連絡してください。")
+            raise Refused(507, "サーバーの空き容量が足りません。管理者に連絡してください。", "混雑・容量")
         job = core.Job(tool, opts, owner(request, response), trial)
         job.title = core.safe_name(ups[0].filename) + (f" ほか{len(ups) - 1}件" if len(ups) > 1 else "")
 
@@ -161,11 +194,39 @@ async def create(request: Request, response: Response):
             await run_in_threadpool(save)
         except OSError:
             core.delete(job)
-            raise HTTPException(507, "ファイルを保存できませんでした。管理者に連絡してください。")
+            raise Refused(507, "ファイルを保存できませんでした。管理者に連絡してください。", "混雑・容量")
         core.submit(job)
         return job.public()
     finally:
         await form.close()
+
+
+@app.post("/api/blocked", status_code=204)
+async def blocked(request: Request):
+    """画面が送信前に止めた、入力の間違いと上限の超過を記録する。登録してある名前だけを受け付け、値は書いてよい形に直す。"""
+    if int(request.headers["content-length"]) > 2048:
+        raise HTTPException(413, "大きすぎます。")
+    try:
+        d = json.loads(await request.body())
+        assert isinstance(d, dict)
+    except (ValueError, AssertionError, ClientDisconnect):
+        raise HTTPException(400, "JSON のオブジェクトで指定してください。")
+    tool, row = core.TOOLS.get(str(d.get("tool"))), {"場所": "画面"}
+    if tool:
+        row["機能"] = tool.id
+    if d.get("limit") in ("容量", "件数"):
+        n, kb = d.get("count"), d.get("kb")
+        if not all(type(v) is int and 0 <= v < 1 << 40 for v in (n, kb)):
+            raise HTTPException(400, "count と kb は数字で指定してください。")
+        row.update({"欄": d["limit"], "件数": n, "合計KB": kb})
+        kind = "上限"
+    else:
+        f = next((f for f in tool.fields if f["name"] == d.get("field") and f["check"]), None) if tool else None
+        if not f or not isinstance(d.get("value"), str):
+            raise HTTPException(400, "その欄はありません。")
+        row.update({"欄": f["name"], "入力値": usage.describe(d["value"], True)})
+        kind = "入力"
+    await run_in_threadpool(refused, request, kind, **row)
 
 
 @app.get("/api/state")

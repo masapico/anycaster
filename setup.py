@@ -92,14 +92,14 @@ def pack():
         with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as z:
             for p in sorted(OUT.rglob("*")):
                 rel = p.relative_to(OUT)
-                if p.is_file() and rel.parts[0] != "work":      # work は、起動中のサーバーの一時フォルダ
+                if p.is_file() and rel.parts[0] not in ("work", "logs"):      # 起動中のサーバーの一時フォルダと、このPCの利用記録
                     z.write(p, Path("anycaster-portable") / rel)
         return dst
     cpu = {"aarch64": "arm64"}.get(platform.machine(), platform.machine())
     dst = HERE / f"anycaster-portable-{'mac' if sys.platform == 'darwin' else 'linux'}-{cpu}.tar.gz"
 
-    def anonymous(i):                           # 作った人のユーザー名と、起動中のサーバーの一時フォルダを入れない
-        if i.name.startswith("anycaster-portable/work"):
+    def anonymous(i):                           # 作った人のユーザー名、起動中のサーバーの一時フォルダ、このPCの利用記録を入れない
+        if i.name.split("/")[1:2] in (["work"], ["logs"]):
             return None
         i.uid = i.gid = 0
         i.uname = i.gname = ""

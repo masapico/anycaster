@@ -604,7 +604,7 @@ class PdfMarkdown(Tool):
                 if len(seen["blank"]) == n:
                     raise UserError(f"{f.name}: 文字の情報がないPDF(スキャンした画像など)です。「画像・PDFの文字読み取り」を使ってください。")
             except UserError as e:
-                job.warn(f"{e} 結果に含めていません。")
+                job.skip(e, " 結果に含めていません。")
                 continue
             for key, text in (("blank", "文字の情報がないページがあります({})。必要なら「画像・PDFの文字読み取り」を使ってください。"),
                               ("lost", "文字を正しく取り出せないページは、中身を入れていません({})。「画像・PDFの文字読み取り」を使ってください。"),

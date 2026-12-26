@@ -332,7 +332,7 @@ def load(f, notes):
     try:
         with zipfile.ZipFile(f) as z:
             if sum(i.file_size for i in z.infolist()) > 1 << 30:
-                raise UserError(f"{f.name}: 中身が大きすぎます(展開後1GB超)。")
+                raise UserError(f"{f.name}: 中身が大きすぎます(展開後1GB超)。", "上限")
             pkg = Package(z)
             main = next(to for kind, to in pkg.rels("").values() if kind == "officeDocument")
             root = pkg.xml(main)
@@ -415,20 +415,20 @@ class Office(Tool):
     def run(self, job, files, opts):
         fmts = opts["formats"]
         if not fmts:
-            raise UserError("受け取る形式を1つ以上選んでください。")
+            raise UserError("受け取る形式を1つ以上選んでください。", "入力", "formats")
         done = chars = tables = 0
         for i, f in enumerate(files):
             job.progress(i, len(files), f.name)
             try:
                 got = load(f, opts["notes"])
             except UserError as e:
-                job.warn(str(e))
+                job.skip(e)
                 continue
             for key, text in NOTICE:
                 if n := got.seen[key]:
                     job.warn(f"{f.name}: " + text.format(n=n))
             if all(k == "slide" for k, *_ in got.items):
-                job.warn(f"{f.name}: 取り出せる文字がありませんでした。")
+                job.skip(f"{f.name}: 取り出せる文字がありませんでした。")
                 continue
             done += 1
             text, grids = to_text(got.items), [v[0] for k, *v in got.items if k == "table"]

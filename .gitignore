@@ -224,6 +224,7 @@ __marimo__/
 
 # AnyCaster(setup と実行で作られるもの)
 /work/
+/logs/
 /download/
 /ndlocr-lite/
 /anycaster-portable/

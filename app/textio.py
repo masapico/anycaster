@@ -257,7 +257,7 @@ def write_xlsx(job, name, sheets, numbers=False):
     for title, header, rows in sheets:
         width = max([len(header or [])] + [len(r) for r in rows] + [1])
         if len(rows) + 1 > 1048576 or width > 16384:
-            raise UserError(f"Excelの上限(1,048,576行、16,384列)を超えます({len(rows):,}行、{width:,}列)。CSVを選んでください。")
+            raise UserError(f"Excelの上限(1,048,576行、16,384列)を超えます({len(rows):,}行、{width:,}列)。CSVを選んでください。", "上限")
         base = re.sub(r"[\[\]:*?/\\']", "_", title)[:28] or "Sheet"
         t, n = base, 2
         while t.lower() in used:
@@ -297,7 +297,7 @@ def write_xlsx(job, name, sheets, numbers=False):
                     line.append(v)
             ws.append(line)
     if cut:
-        job.warn(f"{name}: Excelの1セルの上限(32,767文字)を超えた{cut}セルを途中で切りました。全文が必要ならCSVを選んでください。")
+        job.warn(f"{name}: Excelの1セルの上限(32,767文字)を超えた{cut}セルを途中で切りました。全文が必要ならCSVを選んでください。", "上限")
     p = job.out(name)
     wb.save(p)
     return p

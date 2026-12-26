@@ -7,6 +7,7 @@
 | `serve.py` | 起動。待ち受け番号を先に確保する |
 | `app/main.py` | HTTPの受け口 |
 | `app/core.py` | 受付の管理、待ち行列、ZIPの展開、後片づけ、変換を登録する仕組み |
+| `app/usage.py` | 利用記録(月ごとのCSV) |
 | `app/textio.py` | 文字コードの判定と変換、CSVの読み書き、Excelの書き出し |
 | `app/pdf.py` | PDFと画像の読み取り、文字の位置と罫線の取り出し、画像からのPDF作成 |
 | `app/tools/` | 変換。1ファイルに1つ |
@@ -21,7 +22,7 @@
 export NDLOCR_DIR=$PWD/anycaster-portable/ndlocr-lite
 anycaster-portable/python/bin/python3 serve.py
 anycaster-portable/python/bin/python3 tests/test_all.py          # すべて
-anycaster-portable/python/bin/python3 tests/test_all.py main new # OCR以外(速い)
+anycaster-portable/python/bin/python3 tests/test_all.py main new usage # OCR以外(速い)
 ```
 
 `./run.sh` は `anycaster-portable` の中にコピーされたアプリを動かします。ソースの変更は、`./setup.sh update`(Windows は `setup.bat update`)で反映します。ダウンロードはしません。
@@ -57,10 +58,14 @@ class Upper(Tool):
 - `trial = {"to": ["csv"]}`: 変換する前に、1件だけ試して書き出す文字を確かめられるようにします。指定がその値のときだけ使えます。いつでも使えるなら `{}` にします。表示するのは `write_csv()` で最初に書いたものです。
 - `queue = "quick"`: 変換する前の確認に使う、すぐ終わる処理の順番待ちです。
 - `field(..., notes={"cp932": "注意の文"})`: その値を選んだときに、注意を出します。
+- `field(..., "text", "", check="pages")`: 書き方の規則を付けます。規則は `core.py` の `CHECKS` にあり、画面(フォーカスが外れたとき)と受付の両方で確かめます。`run` では `core.tidy()` を通してから読んでください。全角や「〜」をそろえます。`check` を付けた欄は数字の欄とみなし、間違った値を利用記録に残します。
+- `field(..., required={"action": ["extract"]})`: その組み合わせのとき、空欄を断ります。
 - `topic = "markdown"`、`field(..., topic="encoding")`: 「これは何?」で短い説明を開けるようにします。説明は `help.js` の `TOPICS` に、詳しい説明は `help.html` に書きます。変換を足したら、`help.html` の「やりたいことから選ぶ」にも足してください(試験で確かめています)。
 - テキストの書き出しには `textio.encode_file()` か `write_csv()` を使ってください。失われる文字と外字を調べて、画面に知らせます。
 - `files` は、利用者が並べた順に届きます。
-- 利用者に見せるエラーは `UserError`、続けられる問題は `job.warn()` で知らせます。それ以外の例外は「想定外のエラー」になり、ログには場所と種類だけが残ります。ファイル名や中身をログに書かないでください。
+- 利用者に見せるエラーは `UserError`、続けられる問題は `job.warn()` で知らせます。変換できなかったファイルを飛ばして続けるときは `job.skip(e)` を使います。利用記録に「一部失敗」と原因が残ります。
+- `UserError(文, "上限")` や `UserError(文, "入力", "pages")` のように、分類と原因の欄を付けると、利用記録で見分けられます。文面は記録しません。
+- それ以外の例外は「想定外のエラー」になり、ログには場所と種類だけが残ります。ファイル名や中身をログに書かないでください。
 - **PDFium(pypdfium2)は同時に呼ぶと壊れます。** `app/pdf.py` の `pages()`、`texts()`、`layout()`(文字の位置と罫線)を使ってください。直接呼ぶなら、開いてから閉じるまで `PDFIUM` のロックの中で行います。
 
 ## ライブラリの版

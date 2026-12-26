@@ -94,7 +94,7 @@ class Ocr(Tool):
         from PIL import Image
         fmts = opts["formats"]
         if not fmts:
-            raise UserError("受け取る形式を1つ以上選んでください。")
+            raise UserError("受け取る形式を1つ以上選んでください。", "入力", "formats")
         dpi, docs, total = int(opts["dpi"]), [], 0
         for f in files:
             try:
@@ -102,11 +102,11 @@ class Ocr(Tool):
                 docs.append((f, n, gen))
                 total += n
             except UserError as e:
-                job.warn(str(e))
+                job.skip(e)
         if not docs:
             raise UserError(job.warnings[-1] if job.warnings else "読み取れるファイルがありません。")
         if total > config.MAX_OCR_PAGES:
-            raise UserError(f"合計{total}ページあります。1回の上限は{config.MAX_OCR_PAGES}ページなので、分けて出してください。")
+            raise UserError(f"合計{total}ページあります。1回の上限は{config.MAX_OCR_PAGES}ページなので、分けて出してください。", "上限")
         job.progress(0, total, "読み取りの準備")
         eng, done, merged, ntables, nchars = engine(), 0, [], 0, 0
         for f, n, gen in docs:
@@ -128,7 +128,7 @@ class Ocr(Tool):
                     done += 1
             except (OSError, ValueError, Image.DecompressionBombError) as e:
                 log_error("ocr入力", e)
-                job.warn(f"{f.name}: {len(results) + 1}ページ目から読めませんでした。画像が大きすぎるか、壊れています。このファイルは結果に含めていません。")
+                job.skip(f"{f.name}: {len(results) + 1}ページ目から読めませんでした。画像が大きすぎるか、壊れています。このファイルは結果に含めていません。")
                 done += n - len(results)
                 continue
             job.progress(done, total, f"{f.name} を書き出し中")

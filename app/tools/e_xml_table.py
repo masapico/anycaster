@@ -91,7 +91,7 @@ class XmlTable(Tool):
             except ValueError as e:
                 bad.append((f.name, str(e)))
         for n, why in bad:
-            job.warn(f"{n}: {why}。このファイルは表に入っていません。")
+            job.skip(f"{n}: {why}。このファイルは表に入っていません。")
         if not docs:
             raise UserError("読めるXMLがありませんでした。" + (f"{bad[0][0]}: {bad[0][1]}" if bad else ""))
         roots = Counter(tag(r) for _, r in docs)
@@ -114,7 +114,7 @@ class XmlTable(Tool):
                       if e.getparent() is not None and (tag(e) == want or struct(e) == want)}
             if not chosen:
                 names = Counter(tag(e) for _, r in docs[:50] for e in r.iter(etree.Element) if complex_(e))
-                raise UserError(f"「{want}」という要素がありません。使われている要素の例: " + "、".join(n for n, _ in names.most_common(12)))
+                raise UserError(f"「{want}」という要素がありません。使われている要素の例: " + "、".join(n for n, _ in names.most_common(12)), "入力", "record")
         else:
             how = "自動"
             chosen = {min(cand, key=lambda p: (p.count("/"), -cand[p]))} if cand else None
@@ -123,7 +123,7 @@ class XmlTable(Tool):
         for name, root in docs:
             hit = [root] if chosen is None else [e for e in root.iter(etree.Element) if e.getparent() is not None and struct(e) in chosen]
             if not hit:
-                job.warn(f"{name}: 行にする要素「{' / '.join(sorted(chosen))}」がありません。このファイルは表に入っていません。")
+                job.skip(f"{name}: 行にする要素「{' / '.join(sorted(chosen))}」がありません。このファイルは表に入っていません。")
             picked += [(name, e) for e in hit]
 
         # くり返す項目を先に洗い出し、1回だけの行と複数回の行で列名がずれないようにする

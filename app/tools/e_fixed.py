@@ -259,7 +259,7 @@ class Fixed(Tool):
                 if opts["to"] == "xlsx":
                     write_xlsx(job, f.stem + ".xlsx", [(t, h, [[to_number(str(v)) if isinstance(v, Num) else v for v in r] for r in rows]) for t, h, rows in tables])
             except UserError as e:
-                job.warn(f"{e} 変換していません。")
+                job.skip(e, " 変換していません。")
                 continue
             big = sorted(tables, key=lambda t: (t[0] == OTHER, -len(t[2])))      # 画面に冒頭を出すのは、いちばん件数の多い種別
             if job.preview is None:

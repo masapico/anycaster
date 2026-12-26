@@ -41,6 +41,38 @@ const pageField = t => t?.fields.find(f => f.type === "pages");
 const shownOpts = (t, v) => Object.fromEntries(t.fields.filter(f => visible(f, v)).map(f => [f.name, v[f.name]]));
 const usedFiles = t => picked.filter(f => fits(t, f));
 
+/* ---- 自由に書く欄の確かめ。規則はサーバー(app/core.py の CHECKS)から受け取る。tidy と problem はサーバーと同じ働きにする ---- */
+const tidy = s => s.normalize("NFKC").replace(/[~〜ー−‐‑‒–—―]/g, "-").replaceAll("、", ",").replace(/\s*([-,])\s*/g, "$1").trim();
+function problem(f, v) {
+  const s = tidy(v[f.name]), c = f.check;
+  if (!s) return f.required && visible({ when: f.required }, v) ? "空欄にはできません。" + c.message : c.empty ? "" : c.message;
+  const ok = new RegExp(`^(?:${c.pattern})$`).test(s) && [...s.matchAll(/([0-9]+)-([0-9]+)/g)].every(m => BigInt(m[1]) <= BigInt(m[2]));
+  return ok ? "" : c.message;
+}
+const marks = new Map();        // 欄の名前 → {mark, input}。いま出ている設定欄の分だけ
+const told = new Set();         // 記録を頼んだもの。同じ間違いを何度も送らない
+function tell(body) {
+  const key = JSON.stringify(body);
+  if (told.has(key)) return;
+  told.add(key);
+  fetch("api/blocked", { method: "POST", headers: { "Content-Type": "application/json" }, body: key, keepalive: true }).catch(() => { /* 記録できなくても使える */ });
+}
+/** 送る前の確かめ。間違いがあれば全部に理由を出し、最初の欄へ移動して false を返す */
+function passes() {
+  const t = cur, v = vals[t.id], bad = t.fields.filter(f => f.check && visible(f, v) && problem(f, v));
+  bad.forEach(f => marks.get(f.name).mark(problem(f, v), true));
+  if (bad.length) marks.get(bad[0].name).input.focus();
+  return !bad.length;
+}
+// ボタンを押している途中で理由を出すと、位置がずれて押したことにならない。離すまで待つ
+let pressing = false, later = [];
+addEventListener("pointerdown", () => { pressing = true; }, true);
+for (const type of ["pointerup", "pointercancel", "dragend"]) addEventListener(type, () => setTimeout(() => {
+  pressing = false;
+  later.splice(0).forEach(fn => fn());
+}), true);
+const settled = fn => pressing ? later.push(fn) : fn();
+
 /* ---- 1. ファイル ---- */
 function add(list, note = "") {
   const all = [...list].sort(byName), good = all.filter(f => ext(f.name) === ".zip" || tools.some(t => fits(t, f)));
@@ -150,7 +182,21 @@ function input(f, v, changed) {
     warn();
     c = el("span", { className: "dads-select" }, el("span", { className: "dads-select__control" }, s, svg(CHEV)));
   } else {
-    c = el("span", { className: "dads-input-text" }, el("input", { id, className: "dads-input-text__input", "data-size": "md", type: "text", value: v[f.name], maxLength: 200, autocomplete: "off", "aria-describedby": help, oninput(e) { v[f.name] = e.target.value; renderTrial(); } }));
+    let i;
+    if (f.check) {
+      caution = el("p", { className: "err", id: "e_" + f.name, role: "alert", hidden: true });
+      const mark = (why, report) => {
+        caution.textContent = why;
+        caution.hidden = !why;
+        why ? i.setAttribute("aria-invalid", "true") : i.removeAttribute("aria-invalid");
+        if (why && report) tell({ tool: cur.id, field: f.name, value: v[f.name] });
+      };
+      marks.set(f.name, { mark, get input() { return i; } });
+    }
+    const leave = () => settled(() => { if (i.isConnected && v[f.name].trim()) marks.get(f.name).mark(problem(f, v), true); });
+    const typed = () => { if (f.check && !caution.hidden) marks.get(f.name).mark(problem(f, v)); };      // 入力の途中では、直ったかどうかだけを見る
+    i = el("input", { id, className: "dads-input-text__input", "data-size": "md", type: "text", value: v[f.name], maxLength: 200, autocomplete: "off", "aria-describedby": [help, f.check && "e_" + f.name].filter(Boolean).join(" ") || null, onblur: f.check ? leave : null, oninput(e) { v[f.name] = e.target.value; typed(); renderTrial(); } });
+    c = el("span", { className: "dads-input-text" }, i);
   }
   return el("div", { className: "dads-form-control-label", "data-size": "md" }, el("label", { className: "dads-form-control-label__label", htmlFor: id }, f.label), note, el("div", { className: "dads-form-control-label__field" }, c), caution, about(f.topic));
 }
@@ -160,6 +206,7 @@ function renderOpts(force) {
   $("#step3").hidden = !cur;
   if (cur === drawnFor && !force) return;
   drawnFor = cur;
+  marks.clear();
   if (!cur) return;
   const t = cur, v = vals[t.id], rows = [];
   const show = () => { rows.forEach(([f, e]) => { e.hidden = !visible(f, v); }); if (more) more.hidden = rows.every(([f, e]) => !f.advanced || e.hidden); };
@@ -237,6 +284,7 @@ function renderGo(msg = "") {
   }
   const total = picked.reduce((a, f) => a + f.size, 0);
   const over = total > limits.mb * 1048576 ? `合計${size(total)}あります。1回に出せるのは${limits.mb}MBまでです。` : picked.length > limits.files ? `${picked.length}件あります。1回に出せるのは${limits.files}件までです。` : "";
+  if (over) tell({ ...(cur && { tool: cur.id }), limit: total > limits.mb * 1048576 ? "容量" : "件数", count: picked.length, kb: Math.ceil(total / 1024) });
   const order = pageField(cur);
   const need = !picked.length ? "ファイルを指定すると変換できます。" : !cur ? "変換を選んでください。" : order && visible(order, vals[cur.id]) ? pages.need(vals[cur.id]) : "";
   $("#go").replaceChildren(btn("変換する", "solid-fill", "lg", send, { disabled: !!need || !!over }), ...(need && !msg ? [el("p", { className: "note" }, need)] : []),
@@ -265,6 +313,7 @@ async function post(t, opts, files) {
 }
 
 async function send() {
+  if (!passes()) return;
   const files = usedFiles(cur), { job, msg } = await post(cur, structuredClone(vals[cur.id]), files);
   if (job) picked = picked.filter(f => !files.includes(f));
   if (picked.length && !count(cur)) choose(null);
@@ -286,6 +335,6 @@ export function start(data, sent) {
   tools = data.tools;
   limits = data.limits;
   onsent = sent;
-  peek.start(limits, f => change(() => {}, "peek" + picked.indexOf(f)));
+  peek.start(limits, passes, f => change(() => {}, "peek" + picked.indexOf(f)));
   render();
 }
