@@ -5,6 +5,7 @@
 | 分類 | 変換 | 入力 | 出力 |
 |---|---|---|---|
 | 読み取り | 画像・PDFの文字読み取り(NDLOCR-Lite) | PDF、JPEG、PNG、TIFFなど | テキスト、検索できるPDF、Excel、表CSV、Markdown、JSON、XML |
+| 読み取り | Word・PowerPointの文字を取り出す | docx、docm、pptx、pptm | テキスト、Markdown、表だけExcel、表だけCSV |
 | 表とデータ | ExcelをきれいなCSVにする | xlsx、xlsm、xls | CSV(シートごと) |
 | 表とデータ | 表データの形式を変える | CSV、TSV、JSON、JSON Lines、Excel | Excel、CSV、TSV、JSON、JSON Lines |
 | 表とデータ | XMLを表データにまとめる | XML(大量でも可) | Excel、CSV |
@@ -48,6 +49,7 @@ Python、ライブラリ、NDLOCR-Lite をダウンロードし、試験まで�
 
 - **OCRは間違えます。** 金額の区切りが不自然な行は知らせますが、数字の取り違えや行の抜けは見つけられません。金額と数量は原本と照合してください。
 - Excelの見出しは自動で探します。「ExcelをきれいなCSVにする」では、違っていたら「見出しの行」に行番号を入れてください。
+- 古い形式の Word と PowerPoint(.doc、.ppt)は読めません。docx や pptx で保存し直してください。
 - 1枚のシートに表が2つ以上ある場合は分けられません。先にシートを分けてください。
 - 日付は推測で変えません。`01/02/03` のように順が決められないものは、残して知らせます。
 

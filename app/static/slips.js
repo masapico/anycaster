@@ -1,5 +1,6 @@
 // 受け取る側: 進み具合、結果の受け取り、期限の表示
 import { $, api, bar, btn, call, el, size, svg } from "./api.js";
+import { again, canAgain, forget, ready, usable, useFiles } from "./form.js";
 
 const DISC = '<svg class="dads-disclosure__icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentcolor"/><circle class="dads-disclosure__icon-circle" cx="12" cy="12" r="8" fill="currentcolor"/><path class="dads-disclosure__icon-triangle" d="M17 10H7L12 15L17 10Z" fill="Canvas"/></svg>';
 let jobs = [], offline = false;
@@ -7,6 +8,9 @@ const kept = new Map();         // 受け取ったファイル。サーバーか
 const local = new Map();        // 受付ごとの、この画面だけの状態(受け取り中など)
 const dropped = new Set();      // 自分で消したもの
 const drawn = new Map();
+const TITLE = document.title;
+const ZIP_OVER = 100;           // 次の変換に渡すとき、これより多ければZIPのまま渡す
+let news = "";                  // ほかのタブを見ている間に終わった知らせ
 
 function save(blob, name) {
   const u = URL.createObjectURL(blob), a = el("a", { href: u, download: name, hidden: true });
@@ -27,8 +31,9 @@ async function take(j, i) {
   kept.set(j.id, k);
   local.set(j.id, st);
   st.err = "";
+  st.names ||= j.files.map(f => f.name);
   if (!k.has(key)) {
-    st.busy = true;
+    st.busy = "take";
     slips();
     try {
       const r = await call(`/api/jobs/${j.id}/${i == null ? "download" : "files/" + i}`);
@@ -38,10 +43,41 @@ async function take(j, i) {
       k.set(key, { blob, name });
       if (i == null || j.files.every((_, n) => k.has(n))) await api(`/api/jobs/${j.id}/received`, { method: "POST" });
     } catch (e) { st.err = e.message; }
-    st.busy = false;
+    st.busy = "";
   }
   if (k.has(key)) save(k.get(key).blob, k.get(key).name);
   await poll();
+}
+
+/** 結果を次の変換の入力にする。受け取りの合図は送らないので、元の結果も期限まで受け取れる */
+async function next(j) {
+  const st = local.get(j.id) || {}, k = kept.get(j.id);
+  local.set(j.id, st);
+  st.err = "";
+  try {
+    if (!ready()) return slips();
+    let got;
+    if (j.state === "received") {
+      got = k.has("all") ? [k.get("all")] : [...k.values()];
+    } else {
+      st.busy = "next";
+      slips();
+      const get = async (url, name) => ({ blob: await (await call(`/api/jobs/${j.id}/${url}`)).blob(), name });
+      got = [];
+      if (j.files.length > ZIP_OVER) got.push(await get("download", `変換結果_${j.files.length}件_${stamp(j.finished)}.zip`));
+      else for (const [i, f] of j.files.entries()) got.push(await get("files/" + i, f.name));
+    }
+    useFiles(got.map(f => new File([f.blob], f.name)));
+  } catch (e) { st.err = e.message; }
+  st.busy = "";
+  slips();
+}
+function retry(j) {
+  const st = local.get(j.id) || {};
+  local.set(j.id, st);
+  st.err = "";
+  try { again(j.id); } catch (e) { st.err = e.message; }
+  slips();
 }
 
 async function drop(j) {
@@ -79,8 +115,8 @@ const views = {
     return [el("p", {}, j.summary),
       j.warnings.length ? banner("warning", `確かめてほしいこと ${j.warnings.length}件`, j.warnings, j.warnings.length < 4) : null,
       j.preview ? preview(j.preview) : null,
-      btn(st.busy ? "受け取り中" : only ? `${only.name} を受け取る` : `${j.files.length}件まとめて受け取る(ZIP)`, "solid-fill", "md", () => take(j), { disabled: st.busy, cls: "main" }),
-      only ? null : disclosure("1件ずつ受け取る", el("ul", { className: "files" }, ...j.files.map((f, i) => el("li", {}, btn(`${f.name}(${size(f.size)})`, "text", "sm", () => take(j, i), { disabled: st.busy }))))),
+      btn(st.busy === "take" ? "受け取り中" : only ? `${only.name} を受け取る` : `${j.files.length}件まとめて受け取る(ZIP)`, "solid-fill", "md", () => take(j), { disabled: !!st.busy, cls: "main" }),
+      only ? null : disclosure("1件ずつ受け取る", el("ul", { className: "files" }, ...j.files.map((f, i) => el("li", {}, btn(`${f.name}(${size(f.size)})`, "text", "sm", () => take(j, i), { disabled: !!st.busy }))))),
       el("p", { className: "note" }, `受け取ると、サーバーからすぐ消えます。受け取らなくても${until}に消えます。`)];
   },
   received(j, st, k) {
@@ -92,33 +128,53 @@ const views = {
   },
 };
 
+/** 次にできること。元のファイルや結果がこのページに残っているときだけ出す */
+function follow(j, st, k) {
+  const names = j.state === "done" ? j.files.map(f => f.name) : j.state === "received" && k?.size ? st.names || [] : [];
+  const acts = [
+    usable(names) ? btn(st.busy === "next" ? "読み込み中" : "この結果を次の変換に使う", "outline", "sm", () => next(j), { disabled: !!st.busy }) : null,
+    canAgain(j.id) && j.state !== "waiting" && j.state !== "running" ? btn("設定を変えてもう一度", "outline", "sm", () => retry(j), { disabled: !!st.busy }) : null,
+  ].filter(Boolean);
+  return acts.length ? el("div", { className: "follow" }, ...acts) : null;
+}
+
 function slip(j) {
   const st = local.get(j.id) || {}, live = j.state === "waiting" || j.state === "running", verb = live ? "取り消す" : "消す";
   return el("article", { className: "slip" },
     el("div", { className: "slip__top" }, el("h3", { className: "dads-u-std-16B-170" }, j.title), btn(verb, "text", "xs", () => drop(j), { aria: `${j.title}を${verb}` })),
     el("p", { className: "note" }, j.tool_name), ...views[j.state](j, st, kept.get(j.id)),
+    follow(j, st, kept.get(j.id)),
     st.err ? el("p", { className: "err", role: "alert" }, st.err) : null);
 }
 
 function draw(j) {              // 変わったものだけ作り直し、開いた状態とスクロール位置を引き継ぐ
-  const key = JSON.stringify([j, local.get(j.id), [...(kept.get(j.id)?.keys() || [])]]), old = drawn.get(j.id);
+  const key = JSON.stringify([j, local.get(j.id), [...(kept.get(j.id)?.keys() || [])], canAgain(j.id)]), old = drawn.get(j.id);
   if (old?.key === key) return old.e;
   const e = slip(j), same = old?.state === j.state;
   if (same) {
     const open = [...old.e.querySelectorAll("details")].map(d => d.open), pos = [...old.e.querySelectorAll(".pv,.files")].map(x => [x.scrollTop, x.scrollLeft]);
     e.querySelectorAll("details").forEach((d, i) => { if (open[i] != null) d.open = open[i]; });
     requestAnimationFrame(() => e.querySelectorAll(".pv,.files").forEach((x, i) => { if (pos[i]) [x.scrollTop, x.scrollLeft] = pos[i]; }));
-  } else if (old) {
+  } else if (old || canAgain(j.id)) {
+    if (document.hidden) news = { done: "変換が終わりました", error: "変換できませんでした" }[j.state] || news;
     $("#say").textContent = { running: `${j.title}の変換を始めました`, done: `${j.title}の変換が終わりました`, error: `${j.title}を変換できませんでした` }[j.state] || "";
   }
   drawn.set(j.id, { key, e, state: j.state });
   return e;
 }
 
+/** タブの名前でも、進み具合と終わったことを知らせる */
+function tab() {
+  const run = jobs.findLast(j => j.state === "running"), wait = jobs.some(j => j.state === "waiting");
+  const now = news || (run ? `変換中${run.total ? ` ${Math.round(run.done / run.total * 100)}%` : ""}` : wait ? "順番待ち" : "");
+  document.title = now ? `${now} | AnyCaster` : TITLE;
+}
+
 function slips() {
   const box = $("#slips");
-  for (const id of [...drawn.keys()]) if (!jobs.some(j => j.id === id)) { drawn.delete(id); kept.delete(id); local.delete(id); }
+  for (const id of [...drawn.keys()]) if (!jobs.some(j => j.id === id)) { drawn.delete(id); kept.delete(id); local.delete(id); forget(id); }
   const list = jobs.length ? jobs.map(draw) : null;
+  tab();
   if (!list) {
     if (!box.dataset.empty) { box.dataset.empty = 1; box.replaceChildren(el("p", {}, "変換を頼むと、ここに進み具合と受け取りボタンが出ます。")); }
     return;
@@ -160,4 +216,4 @@ export async function poll() {
   }
   timer = setTimeout(poll, wait);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { news = ""; tab(); poll(); } });

@@ -1,5 +1,5 @@
 """python tests/test_all.py で実行。サーバーを起動せずに全機能をHTTP経由と同じ経路で試験する。
-後ろに main、new(表データ、PDF、表記)、ocr のどれかを付けると、その部分だけを試験する。"""
+後ろに main、new(表データ、PDF、表記、Office)、ocr のどれかを付けると、その部分だけを試験する。"""
 import csv, datetime as dt, io, json, os, sys, tempfile, time, zipfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -223,6 +223,41 @@ def test_new(c):
     j, o = run(c, "normalize", [("a.txt", "　令和8年12月26日に　\n\n同じ\n同じ\n電話03-2026-12-26\n".encode())], date="slash", dup=True); ok(o["a.txt"].decode() == "　2026/12/26に\n\n同じ\n電話03-2026-12-26\n", f"表記 文章の中の日付、字下げ、同じ行 {o['a.txt'].decode()!r}")
     j, o = run(c, "normalize", [("a.csv", "a,b\n１,２\n1,２\n".encode())], columns="a", dup=True); ok(rows(o["a.csv"]) == [["a", "b"], ["1", "２"]], "表記 選んだ列だけそろえて重複を消す")
     j, _ = run(c, "normalize", [("a.csv", b"a,b\n1,2\n")], columns="c"); ok("「c」" in j["error"], "表記 ない列を知らせる")
+    # ---- Word、PowerPoint ----
+    def pack(**parts):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as q:
+            for k, v in parts.items(): q.writestr(k, v)
+        return b.getvalue()
+    NS = 'xmlns:w="urn:w" xmlns:a="urn:a" xmlns:p="urn:p" xmlns:r="urn:r" xmlns:mc="urn:mc"'
+    rel = lambda *x: "<Relationships>" + "".join(f'<Relationship Id="{i}" Type="http://x/{t}" Target="{to}"/>' for i, t, to in x) + "</Relationships>"
+    P = lambda s, pr="": f"<w:p><w:pPr>{pr}</w:pPr><w:r><w:t>{s}</w:t></w:r></w:p>"
+    tc = lambda s, pr="": f"<w:tc><w:tcPr>{pr}</w:tcPr>{P(s)}</w:tc>"
+    box = lambda s: f"<w:txbxContent>{P(s)}</w:txbxContent>"
+    def docx(body, **more):
+        return pack(**{"_rels/.rels": rel(("r1", "officeDocument", "word/document2.xml")), "word/document2.xml": f"<w:document {NS}><w:body>{body}</w:body></w:document>",
+                       "word/_rels/document2.xml.rels": rel(("r1", "styles", "styles.xml"), ("r2", "footnotes", "/word/footnotes.xml"), ("r3", "header", "header1.xml")),
+                       "word/styles.xml": f'<w:styles {NS}><w:style w:styleId="1"><w:name w:val="heading 1"/></w:style><w:style w:styleId="x"><w:name w:val="独自"/><w:basedOn w:val="1"/></w:style></w:styles>',
+                       "word/footnotes.xml": f'<w:footnotes {NS}><w:footnote w:id="2">{P("注の文")}</w:footnote></w:footnotes>',
+                       "word/header1.xml": f"<w:hdr {NS}>{P('社外秘')}</w:hdr>", **more})
+    body = (P("概要", '<w:pStyle w:val="x"/>') + '<w:p><w:r><w:t>本文</w:t></w:r><w:ins><w:r><w:t>追加</w:t></w:r></w:ins><w:del><w:r><w:delText>消した</w:delText></w:r></w:del><w:r><w:footnoteReference w:id="2"/></w:r></w:p>'
+            + f'<w:tbl><w:tr>{tc("区分", "<w:vMerge w:val=\'restart\'/>")}{tc("計", "<w:gridSpan w:val=\'2\'/>")}</w:tr><w:tr>{tc("", "<w:vMerge/>")}{tc("=1+1")}{tc("b|c")}</w:tr></w:tbl>'
+            + f'<w:p><w:r><mc:AlternateContent><mc:Choice>{box("枠の中")}</mc:Choice><mc:Fallback>{box("枠の中")}</mc:Fallback></mc:AlternateContent></w:r></w:p>' + P("終わり"))
+    j, o = run(c, "office", [("報告.docx", docx(body))], formats=["txt", "md", "xlsx", "csv"])
+    ok(o["報告.txt"].decode("utf-8-sig").split("\r\n") == ["概要", "本文追加[注1]", "区分\t計\t計", "区分\t=1+1\tb|c", "枠の中", "終わり", "[注1] 注の文"], f"Word 順番、変更履歴、結合セル、枠、脚注 {o['報告.txt'].decode('utf-8-sig')!r}")
+    ok(o["報告.md"].decode().startswith("# 概要\n\n本文追加") and "| 区分 | =1+1 | b\\|c |" in o["報告.md"].decode(), "Word 見出しはスタイルの名前と継承で見分ける")
+    ok(sheet(o["報告.xlsx"]) == rows(o["報告_表1.csv"]) == [["区分", "計", "計"], ["区分", "=1+1", "b|c"]] and any("ヘッダー" in w for w in j["warnings"]), "Word 表だけ取り出し、含めないものを知らせる")
+    sp = lambda s, ph="": f"<p:sp><p:nvSpPr><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>{s}</a:t></a:r></a:p></p:txBody></p:sp>"
+    sl = lambda x, a="": f"<p:sld {NS} {a}><p:cSld><p:spTree>{x}</p:spTree></p:cSld></p:sld>"
+    deck = pack(**{"_rels/.rels": rel(("r1", "officeDocument", "ppt/presentation.xml")), "ppt/presentation.xml": f'<p:presentation {NS}><p:sldIdLst><p:sldId id="256" r:id="b"/><p:sldId id="257" r:id="a"/></p:sldIdLst></p:presentation>',
+                   "ppt/_rels/presentation.xml.rels": rel(("a", "slide", "slides/slide1.xml"), ("b", "slide", "slides/slide2.xml")),
+                   "ppt/slides/slide1.xml": sl(sp("後"), 'show="0"'), "ppt/slides/slide2.xml": sl(sp("題", '<p:ph type="title"/>') + f"<p:grpSp>{sp('組の中')}</p:grpSp>" + sp("9", '<p:ph type="sldNum"/>')),
+                   "ppt/slides/_rels/slide2.xml.rels": rel(("n", "notesSlide", "../notesSlides/n1.xml")), "ppt/notesSlides/n1.xml": sl(sp("話すこと", '<p:ph type="body"/>'))})
+    j, o = run(c, "office", [("d.pptx", deck)]); ok(o["d.txt"].decode("utf-8-sig") == "【スライド 1】\r\n題\r\n組の中\r\nノート\r\n話すこと\r\n\r\n【スライド 2】\r\n後" and "非表示" in j["warnings"][0], f"PowerPoint 並び順、グループ、ノート、非表示 {o['d.txt'].decode('utf-8-sig')!r}")
+    j, o = run(c, "office", [("d.pptx", deck)], notes=False); ok("話すこと" not in o["d.txt"].decode("utf-8-sig") and any("ノート" in w for w in j["warnings"]), "PowerPoint ノートを除いたら知らせる")
+    evil = pack(**{"_rels/.rels": rel(("r1", "officeDocument", "d.xml")), "d.xml": f'<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]><w:document {NS}><w:body>{P("前&x;")}</w:body></w:document>'})
+    j, o = run(c, "office", [("e.docx", evil), ("鍵.docx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"0" * 600), ("壊.pptx", b"zzz")])
+    ok(o["e.txt"].decode("utf-8-sig") == "前" and all(any(k in w for w in j["warnings"]) for k in ("保護", "壊れている")), "Office 外部実体を読まず、開けないものは知らせて続ける")
     for x in c.get("/api/state").json()["mine"]: c.delete("/api/jobs/" + x["id"])
 
 

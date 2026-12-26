@@ -10,6 +10,7 @@ let picked = [];                // File の並び。どの変換でも共通
 let cur = null;                 // 選んでいる変換
 let sending = null;             // {percent, abort}
 const vals = {};                // 変換ごとの設定
+const sent = new Map();         // 受付番号 → 送ったときの {tool, opts, files}。やり直し用で、このページを開いている間だけ持つ
 
 const ext = name => (/\.[^.]+$/.exec(name.toLowerCase()) || [""])[0];
 const fits = (tool, f) => ext(f.name) === ".zip" || tool.accept.includes(ext(f.name));
@@ -165,7 +166,45 @@ function renderOpts(force) {
     })), el("p", { className: "note" }, t.summary), el("div", { className: "fields" }, ...plain), ...(more ? [more] : []));
 }
 
+/* ---- 控えから戻ってくる: やり直しと、結果の再利用 ---- */
+export const canAgain = id => sent.has(id);
+export const forget = id => sent.delete(id);
+export const usable = names => names.some(name => tools.some(t => !t.unavailable && fits(t, { name })));
+
+/** 選んでいるファイルを入れ替えてよいか。送信中は入れ替えられない */
+export function ready() {
+  if (sending) throw Error("送信が終わってから、もう一度押してください。");
+  return !picked.length || confirm(`いま選んでいるファイル(${picked.length}件)と入れ替えます。よろしいですか?`);
+}
+function show(id) {
+  const h = $(id);
+  h.focus({ preventScroll: true });
+  h.scrollIntoView({ block: "start" });
+}
+export function again(id) {
+  const s = sent.get(id);
+  if (!s || !ready()) return;
+  picked = [...s.files];
+  cur = s.tool;
+  vals[cur.id] = structuredClone(s.opts);
+  drawnFor = null;
+  render();
+  show("#h_opts");
+}
+export function useFiles(files) {
+  if (sending) throw Error("送信が終わってから、もう一度押してください。");
+  picked = [];
+  cur = null;
+  add(files);
+  show("#h_tools");
+}
+
 /* ---- 送信 ---- */
+/** 選んだ後に移動、変更、削除されて読めなくなったファイル */
+async function unreadable(files) {
+  for (const f of files) try { await f.slice(0, 1).arrayBuffer(); } catch { return f; }
+  return null;
+}
 function renderGo(msg = "") {
   if (sending) {
     const p = sending.percent;
@@ -180,7 +219,7 @@ function renderGo(msg = "") {
 }
 
 async function send() {
-  const t = cur, v = vals[t.id], files = picked.filter(f => fits(t, f)), d = new FormData();
+  const t = cur, v = vals[t.id], opts = structuredClone(v), files = picked.filter(f => fits(t, f)), d = new FormData();
   d.append("tool", t.id);
   d.append("options", JSON.stringify(Object.fromEntries(t.fields.filter(f => visible(f, v)).map(f => [f.name, v[f.name]]))));
   files.forEach(f => d.append("files", f, f.name));
@@ -189,10 +228,15 @@ async function send() {
   render();
   let msg = "", done = false;
   try {
-    done = !!await up.promise;
+    const job = await up.promise;
+    done = !!job;
+    if (done) sent.set(job.id, { tool: t, opts, files });
     if (done) picked = picked.filter(f => !files.includes(f));
     if (picked.length && !count(cur)) choose(null);
-  } catch (e) { msg = e.message; }
+  } catch (e) {
+    const bad = e.status ? null : await unreadable(files);      // ファイルが読めないときも、通信の失敗と同じに見える
+    msg = bad ? `「${bad.name}」を読めません。選んだ後に移動または変更されています。一覧から外して、選び直してください。` : e.message;
+  }
   sending = null;
   render("", msg);
   onsent(done);

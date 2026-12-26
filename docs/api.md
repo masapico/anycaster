@@ -28,6 +28,13 @@ curl -b c.txt -X DELETE http://サーバー名:8000/api/jobs/受付番号
 | `dpi` | PDFの読み取り精細さ | `150`、**`200`**、`300` |
 | `merge` | 複数ファイルのテキストを1つにまとめる(formats が txt のとき) | true / **false** |
 
+### `office` Word・PowerPointの文字を取り出す
+
+| 指定 | 内容 | 値(太字が既定) |
+|---|---|---|
+| `formats` | 受け取る形式(xlsx と csv は表だけ) | 配列。**`txt`**、`md`、`xlsx`、`csv` |
+| `notes` | PowerPointの発表者ノートも含める | **true** / false |
+
 ### `excel` ExcelをきれいなCSVにする
 
 | 指定 | 内容 | 値(太字が既定) |
