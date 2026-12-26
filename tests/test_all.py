@@ -101,6 +101,12 @@ def test_main(c):
     ts = c.get("/api/tools").json()["tools"]
     ok({x["topic"] for t in ts for x in [t, *t["fields"]]} - {""} == tops, "説明のない用語も、使われない説明もない")
     ok(all(t["name"] in page for t in ts), "ヘルプに全部の変換がある")
+    # ---- サブパス(/anycaster/ など)に置いても動くよう、画面からの参照は相対にする ----
+    ui = {p.name: p.read_text("utf-8") for p in config.BASE.glob("app/static/*") if p.suffix in (".html", ".js", ".css")}
+    ok(not [(n, m) for n, s in ui.items() for m in re.findall(r"""(?:["'`]|url\()/(?:api|static|help)\b""", s)], "画面に / で始まる参照がない")
+    for u in ("/", "/help"):
+        r = c.get("/" + re.search(r'rel="icon" href="([^"]+)"', c.get(u).text)[1])
+        ok(r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml"), f"アイコンが出る {u}")
     j, _ = run(c, "encoding", [("a.dat", bytes(range(256)) * 9)]); ok(j["state"] == "error", "バイナリは変換しない")
     # ---- Excel ----
     wb = openpyxl.Workbook(); ws = wb.active; ws.title = "実績"
@@ -146,7 +152,9 @@ def test_main(c):
     n = len(core.JOBS); asyncio.run(cut()); ok(len(core.JOBS) == n, "送信を途中でやめても例外にならない")
     # ---- ブラウザごとの分離 ----
     other = TestClient(app); other.get("/api/state")
-    ok("httponly" in TestClient(app).get("/api/state").headers["set-cookie"].lower(), "見分け札はスクリプトから読めない")
+    card = TestClient(app).get("/api/state").headers["set-cookie"].lower()
+    ok("httponly" in card, "見分け札はスクリプトから読めない")
+    ok("path=" not in card, "見分け札を、同じホストのほかのアプリに渡さない")
     j, _ = run(c, "xml", [("極秘の名前.xml", b"<a><b>1</b></a>")])
     u = "/api/jobs/" + j["id"]
     ok(j["id"] in [x["id"] for x in c.get("/api/state").json()["mine"]], "自分の受付は見える")

@@ -64,7 +64,7 @@ function clear() {
 }
 
 /* ---- 縮小画像を受け取る ---- */
-const erase = id => api("/api/jobs/" + id, { method: "DELETE" }).catch(() => { /* 期限が来れば消える */ });
+const erase = id => api("api/jobs/" + id, { method: "DELETE" }).catch(() => { /* 期限が来れば消える */ });
 
 async function load() {
   const d = new FormData(), want = vals.order;
@@ -73,7 +73,7 @@ async function load() {
   const me = work = { percent: 0, text: "送信中", stop: null };
   const alive = () => work === me;
   const step = (percent, text) => { if (alive() && (me.percent !== percent || me.text !== text)) { Object.assign(me, { percent, text }); draw(); } };
-  const up = upload("/api/jobs", d, p => step(p, p < 100 ? "送信中" : "サーバーが受け付けています"));
+  const up = upload("api/jobs", d, p => step(p, p < 100 ? "送信中" : "サーバーが受け付けています"));
   me.stop = up.abort;
   note = err = "";
   draw();
@@ -84,7 +84,7 @@ async function load() {
     while (alive() && ["waiting", "running"].includes(job.state)) {
       step(job.total ? Math.floor(job.done / job.total * 100) : 0, job.state === "waiting" ? "順番を待っています" : `ページの画像を作っています ${job.label}`);
       await new Promise(r => setTimeout(r, 400));
-      if (alive()) job = await api("/api/jobs/" + job.id);
+      if (alive()) job = await api("api/jobs/" + job.id);
     }
     if (!alive()) return void erase(job.id);
     if (job.state !== "done") throw Error(job.error || "ページを表示できませんでした。");
@@ -112,7 +112,7 @@ function build(job, want) {
   cards = job.preview.files.flatMap((f, file) => Array.from({ length: f.pages }, (_, page) => {
     const img = el("img", { alt: "", draggable: false });
     wait.push(new Promise(r => { img.onload = img.onerror = r; }));
-    img.src = `/api/jobs/${job.id}/pages/${n++}`;
+    img.src = `api/jobs/${job.id}/pages/${n++}`;
     return card({ file, page, turn: 0, on: false, name: f.name, img });
   }));
   Promise.all(wait).then(() => erase(job.id));      // 画像はブラウザに届いたので、サーバーには残さない

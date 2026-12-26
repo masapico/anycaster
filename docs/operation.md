@@ -116,7 +116,28 @@ reg add "HKLM\SOFTWARE\Policies\Google\Chrome\InsecureContentAllowedForUrls" /v 
 
 既に別のサイトを `1` に登録しているときは、空いている番号にしてください。
 
-http の通信は暗号化されません。特に機密性の高いものを扱うなら、IIS や nginx などを前に置いて HTTPS 通信にしてください。その場合は、元の `Host` か `X-Forwarded-Host` を渡すように設定します(渡さないと、送信が「ほかのサイトから」とみなされて断られます)。
+http の通信は暗号化されません。特に機密性の高いものを扱うなら、次のように IIS や nginx などを前に置いて HTTPS 通信にしてください。
+
+## リバースプロキシの下に置く
+
+`https://サーバー名/anycaster/` のようなサブパスでも使えます。AnyCaster 側の設定は要りません。**プロキシで、サブパスを外してから渡してください。** 次は nginx の例です。
+
+```nginx
+location = /anycaster { return 301 /anycaster/; }
+location /anycaster/ {
+    proxy_pass http://127.0.0.1:8000/;      # 末尾の / で、/anycaster/ を外して渡す
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 300m;
+    proxy_read_timeout 300s;
+}
+```
+
+- **末尾の `/`**: `/anycaster` で開かれたら `/anycaster/` へ転送します。`/` がないと、画面が正しく出ません。
+- **`Host`**: 元の値を渡します。渡せないときは `X-Forwarded-Host` に入れます。どちらもないと、送信が「ほかのサイトから」とみなされて断られます。
+- **`X-Forwarded-Proto`**: HTTPS のとき、Cookie を HTTPS だけで送るようにするために使います。同じサーバーのプロキシから渡されたときだけ効きます。
+- **送信サイズの上限**: `ANYCASTER_MAX_UPLOAD_MB` に合わせます。nginx の既定は1MBなので、変えないと大きなファイルを送れません。
+- プロキシを通さずに開かれないようにするには、`HOST` を `127.0.0.1` にします(プロキシが同じサーバーにあるとき)。
 
 ## データの扱い
 

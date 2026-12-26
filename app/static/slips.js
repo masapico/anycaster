@@ -38,12 +38,12 @@ async function take(j, i) {
     st.busy = "take";
     slips();
     try {
-      const r = await call(`/api/jobs/${j.id}/${i == null ? "download" : "files/" + i}`);
+      const r = await call(`api/jobs/${j.id}/${i == null ? "download" : "files/" + i}`);
       const name = i != null ? j.files[i].name : j.files.length > 1 ? `変換結果_${j.files.length}件_${stamp(j.finished)}.zip` : j.files[0].name;
       let blob;
       try { blob = await r.blob(); } catch { throw Error("受け取りが途中で切れました。もう一度押してください。"); }
       k.set(key, { blob, name });
-      if (i == null || j.files.every((_, n) => k.has(n))) await api(`/api/jobs/${j.id}/received`, { method: "POST" });
+      if (i == null || j.files.every((_, n) => k.has(n))) await api(`api/jobs/${j.id}/received`, { method: "POST" });
     } catch (e) { st.err = e.message; }
     st.busy = "";
   }
@@ -64,7 +64,7 @@ async function next(j) {
     } else {
       st.busy = "next";
       slips();
-      const get = async (url, name) => ({ blob: await (await call(`/api/jobs/${j.id}/${url}`)).blob(), name });
+      const get = async (url, name) => ({ blob: await (await call(`api/jobs/${j.id}/${url}`)).blob(), name });
       got = [];
       if (j.files.length > ZIP_OVER) got.push(await get("download", `変換結果_${j.files.length}件_${stamp(j.finished)}.zip`));
       else for (const [i, f] of j.files.entries()) got.push(await get("files/" + i, f.name));
@@ -94,7 +94,7 @@ async function toUtf8(j) {
 }
 
 async function drop(j) {
-  try { await api("/api/jobs/" + j.id, { method: "DELETE" }); } catch { /* 既に消えている */ }
+  try { await api("api/jobs/" + j.id, { method: "DELETE" }); } catch { /* 既に消えている */ }
   dropped.add(j.id);
   jobs = jobs.filter(x => x.id !== j.id);
   slips();
@@ -248,7 +248,7 @@ export async function poll() {
   const me = ++seq;
   let wait = 5000;
   try {
-    const d = await api("/api/state");
+    const d = await api("api/state");
     if (me !== seq) return;
     offline = false;
     const ids = new Set(d.mine.map(j => j.id)), ended = ["received", "gone", "error", "cancelled"];

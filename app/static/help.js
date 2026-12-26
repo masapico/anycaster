@@ -11,7 +11,7 @@ const TOPICS = {
   data: { to: "data", text: "人が見るなら「Excel」を選びます。CSVは、値をカンマで区切った表のテキストで、多くのシステムが読めます。そのほかは、渡す先から指定されたときに選びます。" },
 };
 
-export const helpLink = (to, label) => el("a", { href: "/help#" + to, target: "_blank", rel: "noopener" }, `${label}(別のタブ)`);
+export const helpLink = (to, label) => el("a", { href: "help#" + to, target: "_blank", rel: "noopener" }, `${label}(別のタブ)`);
 
 export function about(topic) {
   const t = TOPICS[topic];

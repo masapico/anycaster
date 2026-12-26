@@ -249,7 +249,7 @@ async function post(t, opts, files) {
   d.append("tool", t.id);
   d.append("options", JSON.stringify(shownOpts(t, opts)));
   files.forEach(f => d.append("files", f, f.name));
-  const up = upload("/api/jobs", d, p => { if (sending && sending.percent !== p) { sending.percent = p; $("#go p").textContent = p < 100 ? `送信中 ${p}%` : "サーバーが受け付けています"; const b = $("#go [role=progressbar]"); b.setAttribute("aria-valuenow", p); b.firstChild.style.setProperty("--value", p); } });
+  const up = upload("api/jobs", d, p => { if (sending && sending.percent !== p) { sending.percent = p; $("#go p").textContent = p < 100 ? `送信中 ${p}%` : "サーバーが受け付けています"; const b = $("#go [role=progressbar]"); b.setAttribute("aria-valuenow", p); b.firstChild.style.setProperty("--value", p); } });
   sending = { percent: 0, abort: up.abort };
   render();
   let msg = "", job = null;

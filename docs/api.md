@@ -12,6 +12,8 @@ curl -b c.txt -X DELETE http://サーバー名:8000/api/jobs/受付番号
 
 2行目の応答の `id` が受付番号です。`state` が `done` になったら受け取れます。受け取ったら、最後の行で消してください。
 
+サブパスに置いているときは、`http://サーバー名:8000` を `https://サーバー名/anycaster` のように読み替えてください。
+
 - `files` はくり返して、いくつでも付けられます。PDFの結合などは、付けた順に処理します。ZIPの中身は名前の順です(2 は 10 より前)。
 - 結果が2つ以上あるときの `download` はZIPです。ファイル名には `xml_2files_20260401_093005.zip` のように、変換が終わった日時(サーバーの時刻)が付きます。1つずつ受け取るには `/api/jobs/受付番号/files/0` のように、`files` の並びの番号を付けます。
 - `state` は `waiting`、`running`、`done`、`received`、`error`、`cancelled` のどれかです。`error` のときは `error` に理由が、`warnings` に詳しい理由が入ります。

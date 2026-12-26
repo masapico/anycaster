@@ -65,7 +65,8 @@ def owner(request, response=None):
         v = ""
         if response is not None:
             v = secrets.token_urlsafe(32)
-            response.set_cookie(COOKIE, v, httponly=True, samesite="strict", secure=request.url.scheme == "https")
+            # path を付けないと、ブラウザは呼んだ場所(…/api)の下だけに送る。同じホストのほかのアプリには渡さない
+            response.set_cookie(COOKIE, v, path=None, httponly=True, samesite="strict", secure=request.url.scheme == "https")
     return v
 
 

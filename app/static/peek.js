@@ -11,7 +11,7 @@ export function start(limits, close) {
 }
 
 /* ---- サーバーに頼む ---- */
-const erase = id => api("/api/jobs/" + id, { method: "DELETE" }).catch(() => { /* 期限が来れば消える */ });
+const erase = id => api("api/jobs/" + id, { method: "DELETE" }).catch(() => { /* 期限が来れば消える */ });
 
 /** 1件を送り、結果の受付を返す。サーバーからはすぐ消す。やめたときは null */
 function ask(fields, file, body, step) {
@@ -21,14 +21,14 @@ function ask(fields, file, body, step) {
     const d = new FormData();
     Object.entries(fields).forEach(([k, v]) => d.append(k, v));
     d.append("files", body, file.name);
-    up = upload("/api/jobs", d, p => on && step(p, p < 100 ? "送信中" : "サーバーが受け付けています"));
+    up = upload("api/jobs", d, p => on && step(p, p < 100 ? "送信中" : "サーバーが受け付けています"));
     let job = null;
     try {
       job = await up.promise;
       while (on && job && ["waiting", "running"].includes(job.state)) {
         step(100, job.state === "waiting" ? "順番を待っています" : "読み込んでいます");
         await new Promise(r => setTimeout(r, 300));
-        if (on) job = await api("/api/jobs/" + job.id);
+        if (on) job = await api("api/jobs/" + job.id);
       }
     } catch (e) {
       if (!e.status && await unreadable([file])) throw Error(`「${file.name}」を読めません。選んだ後に移動または変更されています。一覧から外して、選び直してください。`);
