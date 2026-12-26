@@ -3,6 +3,7 @@ import json
 import re
 import secrets
 import shutil
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -194,7 +195,8 @@ def download(request: Request, job_id: str):
         raise HTTPException(409, "まだ受け取れません。")
     if len(job.files) == 1:
         return send(job.files[0], job.files[0].name)
-    return send(job.dir / "all.zip", f"{job.tool.id}_{len(job.files)}files.zip")
+    at = time.strftime("%Y%m%d_%H%M%S", time.localtime(job.finished))     # 変換が終わった日時
+    return send(job.dir / "all.zip", f"{job.tool.id}_{len(job.files)}files_{at}.zip")
 
 
 @app.get("/api/jobs/{job_id}/files/{index}")

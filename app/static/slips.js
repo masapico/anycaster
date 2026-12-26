@@ -16,6 +16,12 @@ function save(blob, name) {
   setTimeout(() => URL.revokeObjectURL(u), 60000);
 }
 
+/** 変換が終わった日時を 20260401_093005 の形にする */
+function stamp(sec) {
+  const d = new Date(sec * 1000), z = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+}
+
 async function take(j, i) {
   const key = i ?? "all", k = kept.get(j.id) || new Map(), st = local.get(j.id) || {};
   kept.set(j.id, k);
@@ -26,7 +32,7 @@ async function take(j, i) {
     slips();
     try {
       const r = await call(`/api/jobs/${j.id}/${i == null ? "download" : "files/" + i}`);
-      const name = i != null ? j.files[i].name : j.files.length > 1 ? `変換結果_${j.files.length}件.zip` : j.files[0].name;
+      const name = i != null ? j.files[i].name : j.files.length > 1 ? `変換結果_${j.files.length}件_${stamp(j.finished)}.zip` : j.files[0].name;
       let blob;
       try { blob = await r.blob(); } catch { throw Error("受け取りが途中で切れました。もう一度押してください。"); }
       k.set(key, { blob, name });

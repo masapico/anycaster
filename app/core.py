@@ -137,6 +137,7 @@ class Job:
                     state=self.state, ahead=ahead, done=self.done, total=self.total, label=self.label,
                     warnings=self.warnings, error=self.error, preview=self.preview, summary=self.summary,
                     files=[dict(name=f.name, size=f.stat().st_size) for f in self.files if f.exists()],
+                    finished=self.finished,
                     expires=(self.finished + config.KEEP_MINUTES * 60) if self.finished else None)
 
 

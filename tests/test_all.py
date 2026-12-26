@@ -123,6 +123,9 @@ def test_main(c):
     ok(other.get("/api/state").json()["mine"] == [] and "極秘" not in other.get("/api/state").text, "ほかのブラウザには一覧に出ない")
     ok([r.status_code for r in (other.get(u), other.get(u + "/download"), other.get(u + "/files/0"), other.post(u + "/received"), other.delete(u), TestClient(app).get(u))] == [404] * 6, "番号を知っていても見る・受け取る・消すができない")
     ok(c.get(u + "/download").status_code == 200, "本人は受け取れる")
+    j2, _ = run(c, "encoding", [("a.csv", b"a"), ("b.csv", b"b")])
+    r, at = c.get(f"/api/jobs/{j2['id']}/download"), time.strftime("%Y%m%d_%H%M%S", time.localtime(j2["finished"]))
+    ok(f"encoding_2files_{at}.zip" in r.headers["content-disposition"] and zipfile.ZipFile(io.BytesIO(r.content)).namelist() == ["a.csv", "b.csv"], "ZIPの名前に変換日時が付く")
     # ---- 混み具合 ----
     gate, started = threading.Event(), threading.Event()
     class Slow(core.Tool):
