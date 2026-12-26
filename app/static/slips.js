@@ -2,6 +2,7 @@
 import { $, api, bar, btn, call, el, size, svg } from "./api.js";
 import { again, canAgain, canRemake, forget, ready, remake, usable, useFiles } from "./form.js";
 import { helpLink } from "./help.js";
+import { rawView } from "./peek.js";
 
 const DISC = '<svg class="dads-disclosure__icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentcolor"/><circle class="dads-disclosure__icon-circle" cx="12" cy="12" r="8" fill="currentcolor"/><path class="dads-disclosure__icon-triangle" d="M17 10H7L12 15L17 10Z" fill="Canvas"/></svg>';
 let jobs = [], offline = false;
@@ -105,6 +106,16 @@ const bullets = list => el("ul", {}, ...list.map(w => el("li", {}, w)));
 const banner = (type, title, list, open) => el("div", { className: "dads-notification-banner", "data-style": "color-chip", "data-type": type },
   list ? el("details", { open }, el("summary", {}, title), bullets(list)) : el("span", {}, title));
 
+/** CSVは、表と、書き出した文字のままを切り替えられる */
+function result(j, st) {
+  if (!j.raw || j.preview.kind !== "table") return [preview(j.preview)];
+  const tab = (raw, label) => btn(label, "text", "xs", () => {
+    local.set(j.id, Object.assign(st, { raw }));
+    slips();
+    drawn.get(j.id)?.e.querySelector(`[data-key="raw${raw}"]`)?.focus();
+  }, { key: "raw" + raw, pressed: !!st.raw === raw });
+  return [el("div", { className: "views", role: "group", "aria-label": "結果の見せ方" }, tab(false, "表で見る"), tab(true, "書き出した文字で見る")), ...(st.raw ? rawView(j.raw) : [preview(j.preview)])];
+}
 function preview(p) {
   let body;
   if (p.kind === "text") {
@@ -148,7 +159,7 @@ const views = {
     const why = cautions(j), label = only ? `${only.name} を受け取る` : `${j.files.length}件まとめて受け取る(ZIP)`;
     return [el("p", {}, j.summary),
       why.length ? banner("warning", `確かめてほしいこと ${why.length}件`, why, why.length < 4) : null,
-      j.preview ? preview(j.preview) : null,
+      ...(j.preview ? result(j, st) : []),
       j.files.some(f => /\.md$/i.test(f.name)) ? el("p", { className: "note" }, "拡張子が .md のファイルは、メモ帳などで開けます。", helpLink("markdown", "Markdownとは")) : null,
       j.lost ? losses(j, st) : null,
       btn(st.busy === "take" ? "受け取り中" : j.lost ? `このまま ${label}` : label, j.lost && canRemake(j.id) ? "outline" : "solid-fill", "md", () => take(j), { disabled: !!st.busy, cls: "main" }),
@@ -242,7 +253,7 @@ export async function poll() {
     offline = false;
     const ids = new Set(d.mine.map(j => j.id)), ended = ["received", "gone", "error", "cancelled"];
     // サーバーから消えても、保存し直せるものと、受け取る前に消えたものは画面に残す
-    const rest = jobs.filter(j => !ids.has(j.id) && !dropped.has(j.id)).map(j => ended.includes(j.state) ? j : { ...j, state: "gone", preview: null, lost: null, warnings: [], files: [] });
+    const rest = jobs.filter(j => !ids.has(j.id) && !dropped.has(j.id)).map(j => ended.includes(j.state) ? j : { ...j, state: "gone", preview: null, raw: null, lost: null, warnings: [], files: [] });
     jobs = [...d.mine.filter(j => !dropped.has(j.id)), ...rest];
     load(d.queue);
     slips();

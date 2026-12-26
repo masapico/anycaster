@@ -16,6 +16,7 @@ from .core import UserError
 ENCODINGS = [("utf-8-sig", "Excelで開く(UTF-8、BOM付き)"), ("utf-8", "ほかのシステムやAIに渡す(UTF-8、BOMなし)"),
              ("cp932", "古いWindowsのシステムに渡す(Shift_JIS、CP932)"),
              ("iso2022_jp", "指定されたときだけ使う(JIS、ISO-2022-JP)"), ("utf-16", "指定されたときだけ使う(UTF-16、BOM付き)")]
+QUOTES = [("minimal", "必要な値だけ囲む(カンマや改行などを含むもの)"), ("all", "すべての値を囲む")]
 _CHECK = "異体字、外字、絵文字などは失われるか、違う字に見えることがあります。氏名や地名では特に注意してください。渡す先の指定がなければ、UTF-8を選んでください。"
 NOTES = {"cp932": _CHECK, "iso2022_jp": "「髙」「﨑」「㈱」「①」なども失われます。" + _CHECK}
 LABEL = {"utf-8-sig": "UTF-8(BOM付き)", "utf-8": "UTF-8", "cp932": "Shift_JIS", "euc_jp": "EUC-JP",
@@ -191,6 +192,12 @@ def encode_file(job, name, text, codec, on_error="geta", hint=""):
     return data
 
 
+def delimiter_of(path, text):
+    """1行目に多く出てくるものを区切りとみなす。"""
+    head = text[:text.find("\n")] if "\n" in text else text
+    return "\t" if path.suffix.lower() == ".tsv" else max(",\t;", key=head.count)
+
+
 def read_csv(path):
     """(行のリスト, 文字コード, 文字コードが確かか, 区切り, 改行)。読めなければ UserError。空の行は除く。"""
     data = path.read_bytes()
@@ -198,8 +205,7 @@ def read_csv(path):
     if codec is None:
         raise UserError(f"{path.name}: 文字コードを判定できません。テキストではないか、途中で壊れています。")
     text = data.decode("utf-8-sig" if codec == "utf-8" else codec).lstrip("\ufeff")
-    head = text[:text.find("\n")] if "\n" in text else text
-    delimiter = "\t" if path.suffix.lower() == ".tsv" else max(",\t;", key=head.count)
+    delimiter = delimiter_of(path, text)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
     try:
         rows = [r for r in reader if r]
@@ -208,16 +214,30 @@ def read_csv(path):
     return rows, codec, sure, delimiter, "\r\n" if "\r\n" in text else "\n"
 
 
-def write_csv(job, name, header, rows, codec="utf-8-sig", delimiter=",", newline="\r\n"):
+def write_csv(job, name, header, rows, codec="utf-8-sig", delimiter=",", newline="\r\n", quote="minimal"):
+    """quote: QUOTES のどれか"""
     buf = io.StringIO()
-    w = csv.writer(buf, delimiter=delimiter, lineterminator=newline)
+    w = csv.writer(buf, delimiter=delimiter, lineterminator=newline, quoting=csv.QUOTE_ALL if quote == "all" else csv.QUOTE_MINIMAL)
     if header:
         w.writerow(header)
     w.writerows(rows)
     data = encode_file(job, name, buf.getvalue(), codec, hint="。残したいときはUTF-8を選んでください。")
     p = job.out(name)
     p.write_bytes(data)
+    if job.raw is None:
+        job.raw = raw_head(p.name, data, codec, delimiter)
     return p
+
+
+def raw_head(name, data, codec, delimiter, limit=10, chars=4000, size=1 << 16):
+    """書き出したファイルの冒頭を、区切りや「"」が見える文字のままで返す。"""
+    text = data[:size].decode(codec, "ignore")
+    lines = re.split(r"\r\n|\n", text)
+    if not lines[-1]:
+        lines.pop()
+    head = "\n".join(lines[:limit])
+    return dict(name=name, encoding=LABEL[codec], delimiter="tab" if delimiter == "\t" else "comma" if delimiter == "," else delimiter,
+                text=head[:chars], more=len(data) > size or len(lines) > limit or len(head) > chars)
 
 
 _NUM = re.compile(r"-?(0|[1-9]\d*)(\.\d+)?")

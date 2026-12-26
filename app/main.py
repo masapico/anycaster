@@ -85,7 +85,7 @@ def help_page():
 @app.get("/api/tools")
 def tools():
     return dict(limits=dict(mb=config.MAX_UPLOAD_MB, files=config.MAX_FILES, keep=config.KEEP_MINUTES),
-                tools=[dict(id=t.id, name=t.name, short=t.short or t.name, group=t.group, summary=t.summary, topic=t.topic, accept=t.accept, fields=t.fields, unavailable=t.available())
+                tools=[dict(id=t.id, name=t.name, short=t.short or t.name, group=t.group, summary=t.summary, topic=t.topic, accept=t.accept, fields=t.fields, trial=t.trial, unavailable=t.available())
                        for t in core.TOOLS.values() if not t.hidden])
 
 
@@ -132,11 +132,17 @@ async def create(request: Request, response: Response):
         ups = [u for u in form.getlist("files") if hasattr(u, "filename") and u.filename]
         if not ups:
             raise HTTPException(400, "ファイルを選んでください。")
+        trial = form.get("trial") == "1"
+        if trial:
+            if tool.trial is None or any(opts[k] not in v for k, v in tool.trial.items()):
+                raise HTTPException(400, "この変換と指定では、変換後を先に確かめられません。")
+            if len(ups) != 1 or ups[0].filename.lower().endswith(".zip"):
+                raise HTTPException(400, "変換後を先に確かめられるのは、ZIPではないファイル1件だけです。")
         if sum(j.state in ("waiting", "running") for j in core.JOBS.values()) >= config.MAX_QUEUE:
             raise HTTPException(503, "混み合っています。少し待ってから出してください。")
         if shutil.disk_usage(core.RUN).free < (config.MAX_UPLOAD_MB * 4) << 20:
             raise HTTPException(507, "サーバーの空き容量が足りません。管理者に連絡してください。")
-        job = core.Job(tool, opts, owner(request, response))
+        job = core.Job(tool, opts, owner(request, response), trial)
         job.title = core.safe_name(ups[0].filename) + (f" ほか{len(ups) - 1}件" if len(ups) > 1 else "")
 
         def save():

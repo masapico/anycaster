@@ -182,6 +182,61 @@ def test_main(c):
     core.sweep(); ok([p for p in core.RUN.rglob("*") if p.is_file()] == [], "全部消すと一時フォルダに何も残らない")
 
 def test_new(c):
+    # ---- 書き出しの設定と、変換する前の確認 ----
+    def send(tool, name, data, trial=None, n=1, **opts):
+        r = c.post("/api/jobs", data=dict(tool=tool, options=json.dumps(opts), **({"trial": trial} if trial else {})), files=[("files", (name, data))] * n)
+        j = r.json()
+        while r.status_code == 202 and j["state"] in ("waiting", "running"):
+            time.sleep(.02); j = c.get("/api/jobs/" + j["id"]).json()
+        return r.status_code, j
+    q = 'a,b\r\n"1,2",\r\n"x""y","p\nq"\r\n'.encode()
+    j, o = run(c, "table", [("q.csv", q)], to="csv", encoding="utf-8"); ok(o["q.csv"] == q, "囲み方 既定では、必要な値だけ囲む")
+    j, o = run(c, "table", [("q.csv", q)], to="csv", encoding="utf-8", quote="all"); ok(o["q.csv"] == b'"a","b"\r\n"1,2",""\r\n"x""y","p\nq"\r\n', "囲み方 見出しも空欄もすべて囲む")
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "一"
+    for r in (["番号", "名"], [12, "𠮷"], [3, "a\tb"]): ws.append(r)
+    ws["A2"].number_format = "00000"; b = io.BytesIO(); wb.save(b); book = b.getvalue()
+    opts = dict(delimiter="tab", quote="all", encoding="cp932", trim=False)
+    j, o = run(c, "excel", [("e.xlsx", book)], **opts)
+    ok(o["e.tsv"].decode("cp932") == '"番号"\t"名"\r\n"00012"\t"〓"\r\n"3"\t"a\tb"\r\n', "Excel タブ区切りにして、すべて囲む")
+    ok(j["raw"] == dict(name="e.tsv", encoding="Shift_JIS", delimiter="tab", text=o["e.tsv"].decode("cp932").replace("\r\n", "\n").rstrip("\n"), more=False), f"書き出した文字の冒頭が、結果と同じ {j['raw']}")
+    code, t = send("excel", "e.xlsx", book, "1", **opts)
+    ok(code == 202 and t["raw"] == j["raw"] and t["lost"] and all(x["id"] != t["id"] for x in c.get("/api/state").json()["mine"]), "先に確かめた内容が結果と同じで、一覧に出ない")
+    d = core.JOBS[t["id"]].dir; c.delete("/api/jobs/" + t["id"]); ok(not d.exists() and c.get("/api/jobs/" + t["id"]).status_code == 404, "確かめた後に消える")
+    ok(c.post(f"/api/jobs/{j['id']}/received").json()["raw"] is None, "受け取ると、書き出した文字の冒頭も消える")
+    ok([send("excel", "e.xlsx", book, "1", 2)[0], send("excel", "e.zip", book, "1")[0], send("table", "q.csv", q, "1", to="xlsx")[0], send("encoding", "q.csv", q, "1")[0]] == [400] * 4, "先に確かめられないものは断る")
+    code, t = send("table", "q.csv", "".join(f"{i}\n" for i in range(50)).encode(), "1", to="csv"); ok(t["raw"]["text"].count("\n") == 9 and t["raw"]["more"], "書き出した文字は10行まで")
+    _, t = send("table", "q.csv", "あ,い\n1,2\n".encode(), "1", to="csv"); ok(t["raw"]["text"] == "あ,い\n1,2", "BOMは表示に混ざらない")
+    # ---- 中身を見る ----
+    peek = lambda name, data, **o: send("peek", name, data, **o)[1]
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "表"
+    ws["A1"], ws["B4"], ws["C4"] = "題", 123, dt.date(2026, 4, 1); ws["B4"].number_format = "00000"
+    h = wb.create_sheet("隠"); h.sheet_state = "hidden"; wb.create_sheet("空")
+    for r in range(1, 11): h.cell(r, 12, r)
+    k = wb.create_sheet("大")
+    for r in range(1, 12): k.cell(r, 13 if r == 1 else 1, "x" * 100)
+    b = io.BytesIO(); wb.save(b); j = peek("p.xlsx", b.getvalue()); s = j["preview"]["sheets"]
+    ok(s[0]["rows"] == [["題", "", ""], ["", "", ""], ["", "", ""], ["", "00123", "2026-04-01"]] and not s[0]["more_rows"], f"中身 空の行を残し、番号と日付は変換と同じ {s[0]}")
+    ok([x["name"] for x in s] == ["表", "隠", "空", "大"] and [x["hidden"] for x in s] == [False, True, False, False] and s[2]["rows"] == [], "中身 シートごと、非表示、空")
+    ok((len(s[1]["rows"]), len(s[1]["rows"][0]), s[1]["more_rows"], s[1]["more_cols"]) == (10, 12, False, False) and s[3]["more_rows"] and s[3]["more_cols"] and len(s[3]["rows"][1][0]) == 80, "中身 10行12列80字まで。続きがあれば分かる")
+    ok(j["files"] == [] and all(t["id"] != "peek" for t in c.get("/api/tools").json()["tools"]) and all(x["id"] != j["id"] for x in c.get("/api/state").json()["mine"]), "中身 一覧に出さない")
+    ok("保護" in peek("鍵.xlsx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"0" * 600)["error"] and all("開けません" in peek(n, b"zzz")["error"] for n in ("壊.xlsx", "壊.xls")), "中身 保護と破損を知らせる")
+    from app.tools import b_peek
+    from unittest.mock import patch
+    with patch.object(b_peek, "check", lambda p: "xls"), patch.object(b_peek, "load", lambda p: [("S", True, {(1, 1): "v", (20, 0): "z"}, [], set(), set(), 0)]):
+        s = b_peek.read_excel(Path("a.xls"))["sheets"][0]; ok(s["rows"][1] == ["", "v"] and len(s["rows"]) == 10 and s["more_rows"] and s["hidden"], "中身 xls の取り出し")
+    text = "名前,値\n\n髙橋,1\n"
+    for e, name in (("cp932", "Shift_JIS"), ("utf-8", "UTF-8"), ("utf-16", "UTF-16"), ("utf-8-sig", "UTF-8(BOM付き)")):
+        p = peek("a.csv", text.encode(e))["preview"]; ok(p["encoding"] == name and p["sheets"][0]["rows"] == [["名前", "値"], ["", ""], ["髙橋", "1"]], f"中身 CSV {name}")
+    ok(peek("a.tsv", b"a,b\tc\n")["preview"]["sheets"][0]["rows"] == [["a,b", "c"]] and peek("a.csv", b"\n")["preview"]["sheets"][0]["rows"] == [], "中身 TSVと、空のCSV")
+    for e in ("cp932", "utf-8", "utf-16", "utf-16-le", "iso2022_jp"):
+        long = ("氏名の漢字𠮷" if e.startswith("utf") else "氏名の漢字") * 9
+        for src in (f"見出し,b\n{long}", long)[:1 if e == "utf-16-le" else 2]:      # BOMも半角もないUTF-16は、もともと判定できない
+            data = src.encode(e); got = [peek("a.csv", data[:len(data) - n], cut=True) for n in range(1, 5)]
+            ok(all(j["state"] == "done" and j["preview"]["sheets"][0]["rows"][0][0] == ("見出し" if "見出し" in src else long)[:len(j["preview"]["sheets"][0]["rows"][0][0])] and j["preview"]["sheets"][0]["more_rows"] for j in got), f"中身 {e} が文字の途中で切れても読める")
+    ok(peek("a.csv", b'a,b\n1,"x\ny', cut=True)["preview"]["sheets"][0]["rows"][1] == ["1", "x\n"], "中身 囲みの途中で切れても読める")
+    ok(send("peek", "a.csv", b"a", n=2)[1]["state"] == "error", "中身 1件ずつ")
+    for i in list(core.JOBS): c.delete("/api/jobs/" + i)
+
     # ---- 表データ ----
     src = "番号,長い番号,数\r\n00123,12345678901234567890,1.50\r\n00004,1,2\r\n"
     j, o = run(c, "table", [("a.csv", src.encode("cp932"))])

@@ -17,6 +17,9 @@ curl -b c.txt -X DELETE http://サーバー名:8000/api/jobs/受付番号
 - `state` は `waiting`、`running`、`done`、`received`、`error`、`cancelled` のどれかです。`error` のときは `error` に理由が、`warnings` に詳しい理由が入ります。
 - 変換先の文字コードにない文字があると、`lost` に入ります(なければ `null`)。`{"encoding": "Shift_JIS", "count": 2, "items": [{"file", "line", "char", "code", "kind", "to"}]}` の形です。`kind` は `異体字`、`外字`、`絵文字`、`そのほか`、`to` は置き換えた後の文字で、変換を止めたときは `null` です。`items` は種類ごとに50件まで、`count` は全部の数です。
 
+- CSVかTSVを作ったときは、`raw` に最初の1つの冒頭(10行まで)が、書き出した文字のまま入ります(なければ `null`)。`{"name", "encoding", "delimiter", "text", "more"}` の形です。`delimiter` は `comma`、`tab`、そのほかの区切り文字そのもの、のどれかです。
+- `-F trial=1` を付けると、変換する前の確認になります。「あなたの変換」には出ません。`excel` と、`to` が csv / tsv の `table` で、ZIPではないファイル1件だけに使えます(ほかは 400)。`raw` を見たら `DELETE` で消してください。
+
 「文字コードの変換」のほかは、失われる文字があっても `done` になります。バッチでは `lost` が `null` かを確かめてください。
 
 EUC-JP は指定できません(400 になります)。EUC-JP のファイルは自動で判定して読めます。
@@ -52,6 +55,8 @@ EUC-JP は指定できません(400 になります)。EUC-JP のファイルは
 | 指定 | 内容 | 値(太字が既定) |
 |---|---|---|
 | `encoding` | CSVの文字コード | **`utf-8-sig`**、`utf-8`、`cp932` |
+| `delimiter` | 値の区切り | **`comma`**、`tab`(拡張子は .tsv) |
+| `quote` | 値を「"」で囲む | **`minimal`**(必要な値だけ)、`all`(すべて) |
 | `header` | 見出しの行 | 文字列(**空欄**) |
 | `fill` | 結合セルの値を、結合していた全部のセルに入れる | **true** / false |
 | `blank` | 空の行と列を取り除く | **true** / false |
@@ -65,6 +70,7 @@ EUC-JP は指定できません(400 になります)。EUC-JP のファイルは
 |---|---|---|
 | `to` | 変換後の形式 | **`xlsx`**、`csv`、`tsv`、`json`、`jsonl` |
 | `encoding` | 文字コード(to が csv / tsv のとき) | **`utf-8-sig`**、`utf-8`、`cp932` |
+| `quote` | 値を「"」で囲む(to が csv / tsv のとき) | **`minimal`**(必要な値だけ)、`all`(すべて) |
 | `merge` | 複数のファイルを、1つのExcelのシートにまとめる(to が xlsx のとき) | true / **false** |
 | `numbers` | 数字を数値にする(to が xlsx / json / jsonl のとき) | true / **false** |
 | `header` | 最初の行を見出しとして使う | **true** / false |

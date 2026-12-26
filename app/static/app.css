@@ -43,6 +43,15 @@ main .dads-disclosure .group{margin-top:.75rem}
 .picked__list .dads-button{min-width:2.25rem;padding-left:.5rem;padding-right:.5rem;flex:none}
 #go .dads-progress-indicator{justify-content:start}#go .dads-progress-indicator__linear{width:100%;height:8px}
 .err{margin:1rem 0 0;color:var(--color-semantic-error-1)}
+/* 変換する前の確認 */
+.peek,.trial{margin-top:1rem;padding:.75rem 1rem;border:1px solid var(--color-neutral-solid-gray-420);border-radius:.5rem}.trial{margin:0 0 1.5rem}
+.peek h3{font-size:1rem;overflow-wrap:anywhere}.peek p,.trial p{margin:.5rem 0 0;overflow-wrap:anywhere}.peek .pv,.trial .pv{max-height:22rem;margin:.5rem 0 0}
+.peek .dads-progress-indicator,.trial .dads-progress-indicator{justify-content:start}.peek .dads-progress-indicator__linear,.trial .dads-progress-indicator__linear{width:100%;height:8px}
+.peek__choice{display:block;margin:.25rem 0 .5rem}.peek__choice select{font:inherit;max-width:100%;padding:.25rem;color:inherit;background:var(--color-neutral-white);border:1px solid var(--color-neutral-solid-gray-536);border-radius:.25rem}
+.pv .peek__no{width:1%;text-align:right;font-weight:normal;color:var(--color-neutral-solid-gray-600);background:var(--color-neutral-solid-gray-50)}
+.pv .raw{white-space:pre;font-family:ui-monospace,Consolas,"BIZ UDGothic","MS Gothic",monospace;tab-size:4}.raw .tab{color:var(--color-key-900)}
+.caution ul{margin:.25rem 0 0;padding-left:1.25rem;max-height:12rem;overflow:auto}
+.views{display:flex;flex-wrap:wrap;margin-top:.5rem}.views [aria-pressed=true]{font-weight:bold;text-decoration:none;background:var(--color-key-50)}.views+.pv{margin-top:.25rem}
 /* ページの並べ替え */
 .pages .dads-progress-indicator{justify-content:start}.pages .dads-progress-indicator__linear{width:100%;height:8px}.pages p{margin:.5rem 0;overflow-wrap:anywhere}
 .pages__tools{display:flex;flex-wrap:wrap;margin-bottom:.5rem}

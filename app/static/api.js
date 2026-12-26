@@ -20,8 +20,8 @@ export function svg(html) {
   return t.content.firstChild;
 }
 
-export const btn = (label, type, size, onclick, { cls = "", disabled = false, aria, key } = {}) =>
-  el("button", { type: "button", className: "dads-button " + cls, "data-type": type, "data-size": size, "data-key": key, onclick, disabled, "aria-label": aria }, label);
+export const btn = (label, type, size, onclick, { cls = "", disabled = false, aria, key, expanded, pressed } = {}) =>
+  el("button", { type: "button", className: "dads-button " + cls, "data-type": type, "data-size": size, "data-key": key, onclick, disabled, "aria-label": aria, "aria-expanded": expanded, "aria-pressed": pressed }, label);
 
 export const size = n => n < 1024 ? n + "B" : n < 1048576 ? Math.round(n / 1024) + "KB" : (n / 1048576).toFixed(1) + "MB";
 
@@ -45,6 +45,12 @@ export async function call(url, options) {
 export async function api(url, options) {
   const r = await call(url, options);
   return r.status === 204 ? null : r.json();
+}
+
+/** 選んだ後に移動、変更、削除されて読めなくなったファイル */
+export async function unreadable(files) {
+  for (const f of files) try { await f.slice(0, 1).arrayBuffer(); } catch { return f; }
+  return null;
 }
 
 /** 進み具合の分かる送信。{promise, abort} を返す。中止したときは null になる */

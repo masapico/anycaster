@@ -1,7 +1,8 @@
 // 頼む側: ファイル → 変換 → 設定 → 送信
-import { $, bar, btn, el, size, svg, upload } from "./api.js";
+import { $, bar, btn, el, size, svg, unreadable, upload } from "./api.js";
 import { about } from "./help.js";
 import * as pages from "./pages.js";
+import * as peek from "./peek.js";
 
 const CHEV = '<svg class="dads-select__chevron" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17L3 8L4 7L12 15L20 7L21 8L12 17Z" fill="currentcolor"/></svg>';
 const DISC = '<svg class="dads-disclosure__icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentcolor"/><circle class="dads-disclosure__icon-circle" cx="12" cy="12" r="8" fill="currentcolor"/><path class="dads-disclosure__icon-triangle" d="M17 10H7L12 15L17 10Z" fill="Canvas"/></svg>';
@@ -37,6 +38,7 @@ function remember(t) {
 }
 const visible = (f, v) => !f.when || [f.when].flat().some(w => Object.entries(w).every(([k, want]) => [v[k]].flat().some(x => want.includes(x))));
 const pageField = t => t?.fields.find(f => f.type === "pages");
+const shownOpts = (t, v) => Object.fromEntries(t.fields.filter(f => visible(f, v)).map(f => [f.name, v[f.name]]));
 const usedFiles = t => picked.filter(f => fits(t, f));
 
 /* ---- 1. ファイル ---- */
@@ -84,11 +86,12 @@ function renderFiles(msg) {
       const off = cur && !fits(cur, f);
       return el("li", off ? { className: "off" } : {},
         el("span", { className: "picked__name" }, f.name, el("small", {}, ` ${size(f.size)}${off ? " この変換では使いません" : ""}`)),
+        peek.can(f) ? btn(peek.opened(f) ? "閉じる" : "中身を見る", "text", "xs", () => change(() => peek.toggle(f), "peek" + i), { disabled: busy, aria: `${f.name}の中身を${peek.opened(f) ? "閉じる" : "見る"}`, key: "peek" + i, expanded: peek.opened(f) }) : null,
         picked.length > 1 ? btn("↑", "text", "xs", () => change(() => swap(i, i - 1), "up" + (i - 1)), { disabled: busy || !i, aria: `${f.name}を前へ`, key: "up" + i }) : null,
         picked.length > 1 ? btn("↓", "text", "xs", () => change(() => swap(i, i + 1), "down" + (i + 1)), { disabled: busy || i === picked.length - 1, aria: `${f.name}を後ろへ`, key: "down" + i }) : null,
         btn("外す", "text", "xs", () => change(() => picked.splice(i, 1), "del" + i), { disabled: busy, aria: `${f.name}を外す`, key: "del" + i }));
     })),
-    picked.length > SHOWN ? el("p", { className: "note" }, `ほか${picked.length - SHOWN}件`) : null);
+    picked.length > SHOWN ? el("p", { className: "note" }, `ほか${picked.length - SHOWN}件`) : null, peek.root);
   $("#files").replaceChildren(el("div", { className: "dads-file-upload" }, drop), ...(list ? [list] : []),
     ...(msg ? [el("p", { className: "err", role: "alert" }, msg)] : []));
 }
@@ -147,7 +150,7 @@ function input(f, v, changed) {
     warn();
     c = el("span", { className: "dads-select" }, el("span", { className: "dads-select__control" }, s, svg(CHEV)));
   } else {
-    c = el("span", { className: "dads-input-text" }, el("input", { id, className: "dads-input-text__input", "data-size": "md", type: "text", value: v[f.name], maxLength: 200, autocomplete: "off", "aria-describedby": help, oninput(e) { v[f.name] = e.target.value; } }));
+    c = el("span", { className: "dads-input-text" }, el("input", { id, className: "dads-input-text__input", "data-size": "md", type: "text", value: v[f.name], maxLength: 200, autocomplete: "off", "aria-describedby": help, oninput(e) { v[f.name] = e.target.value; renderTrial(); } }));
   }
   return el("div", { className: "dads-form-control-label", "data-size": "md" }, el("label", { className: "dads-form-control-label__label", htmlFor: id }, f.label), note, el("div", { className: "dads-form-control-label__field" }, c), caution, about(f.topic));
 }
@@ -160,7 +163,7 @@ function renderOpts(force) {
   if (!cur) return;
   const t = cur, v = vals[t.id], rows = [];
   const show = () => { rows.forEach(([f, e]) => { e.hidden = !visible(f, v); }); if (more) more.hidden = rows.every(([f, e]) => !f.advanced || e.hidden); };
-  const changed = () => { remember(t); show(); if (pageField(t)) renderGo(); };
+  const changed = () => { remember(t); show(); renderTrial(); if (pageField(t)) renderGo(); };
   const make = f => { const e = input(f, v, changed); rows.push([f, e]); return e; };
   const plain = t.fields.filter(f => !f.advanced).map(make), deep = t.fields.filter(f => f.advanced).map(make);
   const more = deep.length ? el("details", { className: "dads-disclosure" }, el("summary", { className: "dads-disclosure__summary" }, svg(DISC), "詳しい設定"), el("div", { className: "fields" }, ...deep)) : null;
@@ -171,6 +174,7 @@ function renderOpts(force) {
       if (pageField(t)) pages.reset(vals[t.id]);
       try { localStorage.removeItem(storeKey(t)); } catch { /* 保存していないだけ */ }
       renderOpts(true);
+      renderTrial();
       $("#opts button").focus();
     })), el("p", { className: "note" }, t.summary), ...[about(t.topic)].filter(Boolean), el("div", { className: "fields" }, ...plain), ...(more ? [more] : []));
 }
@@ -224,11 +228,7 @@ export async function remake(id) {
 }
 
 /* ---- 送信 ---- */
-/** 選んだ後に移動、変更、削除されて読めなくなったファイル */
-async function unreadable(files) {
-  for (const f of files) try { await f.slice(0, 1).arrayBuffer(); } catch { return f; }
-  return null;
-}
+const renderTrial = () => cur ? peek.trial(cur, shownOpts(cur, vals[cur.id]), usedFiles(cur), !!sending) : peek.trial(null, {}, [], false);
 function renderGo(msg = "") {
   if (sending) {
     const p = sending.percent;
@@ -247,7 +247,7 @@ function renderGo(msg = "") {
 async function post(t, opts, files) {
   const d = new FormData();
   d.append("tool", t.id);
-  d.append("options", JSON.stringify(Object.fromEntries(t.fields.filter(f => visible(f, opts)).map(f => [f.name, opts[f.name]]))));
+  d.append("options", JSON.stringify(shownOpts(t, opts)));
   files.forEach(f => d.append("files", f, f.name));
   const up = upload("/api/jobs", d, p => { if (sending && sending.percent !== p) { sending.percent = p; $("#go p").textContent = p < 100 ? `送信中 ${p}%` : "サーバーが受け付けています"; const b = $("#go [role=progressbar]"); b.setAttribute("aria-valuenow", p); b.firstChild.style.setProperty("--value", p); } });
   sending = { percent: 0, abort: up.abort };
@@ -273,10 +273,12 @@ async function send() {
 }
 
 function render(fileMsg = "", sendMsg = "", note = "") {
+  peek.sync(picked);
   renderFiles(fileMsg);
   renderTools(note);
   if (pageField(cur)) pages.sync(usedFiles(cur));
   renderOpts();
+  renderTrial();
   renderGo(sendMsg);
 }
 
@@ -284,5 +286,6 @@ export function start(data, sent) {
   tools = data.tools;
   limits = data.limits;
   onsent = sent;
+  peek.start(limits, f => change(() => {}, "peek" + picked.indexOf(f)));
   render();
 }

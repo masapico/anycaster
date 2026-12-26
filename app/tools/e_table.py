@@ -3,7 +3,7 @@ import json
 import re
 
 from ..core import Tool, UserError, field, register
-from ..textio import _NUM, ENCODINGS, LABEL, NOTES, detect, preview, read_csv, to_number, warn_formula, write_csv, write_xlsx
+from ..textio import _NUM, ENCODINGS, LABEL, NOTES, QUOTES, detect, preview, read_csv, to_number, warn_formula, write_csv, write_xlsx
 from .b_excel_csv import extract, load
 
 
@@ -87,9 +87,11 @@ class Table(Tool):
     group = "表とデータ"
     summary = "CSV、JSON、Excelを互いに変換します。先頭の0や長い番号は、そのまま残します。"
     accept = (".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".xlsx", ".xlsm", ".xls")
+    trial = {"to": ["csv", "tsv"]}
     fields = (
         field("to", "変換後の形式", "select", "xlsx", [("xlsx", "Excel"), ("csv", "CSV"), ("tsv", "TSV(タブ区切り)"), ("json", "JSON"), ("jsonl", "JSON Lines(1行に1件)")], topic="data"),
         field("encoding", "文字コード", "select", "utf-8-sig", ENCODINGS[:3], when={"to": ["csv", "tsv"]}, notes=NOTES, topic="encoding"),
+        field("quote", "値を「\"」で囲む", "select", "minimal", QUOTES, when={"to": ["csv", "tsv"]}),
         field("merge", "複数のファイルを、1つのExcelのシートにまとめる", "bool", False, when={"to": ["xlsx"]}),
         field("numbers", "数字を数値にする", "bool", False, when={"to": ["xlsx", "json", "jsonl"]},
               help="オフなら見たままの文字で入れます。オンでも、先頭が0の番号と16桁以上の番号は文字のままです。"),
@@ -179,7 +181,7 @@ class Table(Tool):
                     book.append((title if len(tables) > 1 else f.stem, head, [[excel(v) for v in r] for r in rows]))
                 elif to in ("csv", "tsv"):
                     out = [[cell(v) for v in r] for r in rows]
-                    write_csv(job, f"{stem}.{to}", head, out, opts["encoding"], "\t" if to == "tsv" else ",")
+                    write_csv(job, f"{stem}.{to}", head, out, opts["encoding"], "\t" if to == "tsv" else ",", quote=opts["quote"])
                     warn_formula(job, f"{stem}.{to}", out)
                 else:
                     if recs is None:

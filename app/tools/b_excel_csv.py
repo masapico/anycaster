@@ -7,7 +7,7 @@ import zipfile
 from statistics import median
 
 from ..core import Tool, UserError, field, log_error, register
-from ..textio import ENCODINGS, NOTES, preview, warn_formula, write_csv
+from ..textio import ENCODINGS, NOTES, QUOTES, preview, warn_formula, write_csv
 
 
 def show(v, fmt=""):
@@ -39,10 +39,32 @@ def show(v, fmt=""):
     return str(v)
 
 
+def check(path):
+    """開いてよいExcelかを確かめ、"xls" か "xlsx" を返す。"""
+    with open(path, "rb") as r:
+        head = r.read(8)
+    if path.suffix.lower() == ".xls" and head[:4] != b"PK\x03\x04":
+        return "xls"
+    if head == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        raise UserError(f"{path.name}: パスワードなどで保護されているため開けません。解除してから出してください。")
+    try:
+        with zipfile.ZipFile(path) as z:
+            size = sum(i.file_size for i in z.infolist())
+    except Exception as e:
+        raise broken(path, e)
+    if size > 1 << 30:
+        raise UserError(f"{path.name}: 中身が大きすぎます(展開後1GB超)。")
+    return "xlsx"
+
+
+def broken(path, e):
+    log_error("excel読み込み", e)
+    return UserError(f"{path.name}: Excelとして開けません。")
+
+
 def load(path):
     """[(シート名, 非表示か, {(行,列): 文字列}, 結合[(r1,c1,r2,c2)], 非表示行, 非表示列, 未計算の式の数)] を返す。"""
-    head = path.read_bytes()[:8]
-    if path.suffix.lower() == ".xls" and head[:4] != b"PK\x03\x04":
+    if check(path) == "xls":
         import xlrd
         try:
             wb = xlrd.open_workbook(str(path), formatting_info=True)
@@ -70,21 +92,13 @@ def load(path):
             out.append((ws.name, ws.visibility != 0, cells, [(a, c, b - 1, d - 1) for a, b, c, d in ws.merged_cells],
                         {r for r, i in ws.rowinfo_map.items() if i.hidden}, {c for c, i in ws.colinfo_map.items() if i.hidden}, 0))
         return out
-    if head == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
-        raise UserError(f"{path.name}: パスワードなどで保護されているため開けません。解除してから出してください。")
     import openpyxl
     from openpyxl.utils import column_index_from_string
     try:
-        with zipfile.ZipFile(path) as z:
-            if sum(i.file_size for i in z.infolist()) > 1 << 30:
-                raise UserError(f"{path.name}: 中身が大きすぎます(展開後1GB超)。")
         wb = openpyxl.load_workbook(path, data_only=True)
         fx = openpyxl.load_workbook(path)
-    except UserError:
-        raise
     except Exception as e:
-        log_error("excel読み込み", e)
-        raise UserError(f"{path.name}: Excelとして開けません。")
+        raise broken(path, e)
     out = []
     for ws in wb.worksheets:
         cells = {(c.row - 1, c.column - 1): show(c.value, c.number_format) for c in ws._cells.values() if c.value is not None}
@@ -218,9 +232,12 @@ class ExcelCsv(Tool):
     group = "表とデータ"
     summary = "結合セル、2段の見出し、表の上のタイトル、空の行や列を整理し、1行1件のCSVにします。"
     accept = (".xlsx", ".xlsm", ".xls")
+    trial = {}
     fields = (
         field("encoding", "CSVの文字コード", "select", "utf-8-sig", ENCODINGS[:3], notes=NOTES, topic="encoding"),
-        field("header", "見出しの行", "text", "", help="空欄なら自動で探します。違っていたら「3」や、2段なら「3-4」のように行番号を入れてください。「0」は見出しなしです。"),
+        field("delimiter", "値の区切り", "select", "comma", [("comma", "カンマ(CSV)"), ("tab", "タブ(TSV)")]),
+        field("quote", "値を「\"」で囲む", "select", "minimal", QUOTES),
+        field("header", "見出しの行", "text", "", help="空欄なら自動で探します。違っていたら、手順1の「中身を見る」で行番号を確かめ、「3」や、2段なら「3-4」のように行番号を入れてください。「0」は見出しなしです。"),
         field("fill", "結合セルの値を、結合していた全部のセルに入れる", "bool", True, advanced=True),
         field("blank", "空の行と列を取り除く", "bool", True, advanced=True),
         field("trim", "前後の空白と、セルの中の改行を取り除く", "bool", True, advanced=True),
@@ -229,7 +246,8 @@ class ExcelCsv(Tool):
     )
 
     def run(self, job, files, opts):
-        made = 0
+        made, tab = 0, opts["delimiter"] == "tab"
+        ext = ".tsv" if tab else ".csv"
         m = re.fullmatch(r"\s*(\d+)\s*(?:[-~ー～]\s*(\d+))?\s*", unicodedata.normalize("NFKC", opts["header"]))
         if opts["header"].strip() and not m:
             raise UserError("「見出しの行」は、3 や 3-4 のように行番号で入れてください。")
@@ -246,13 +264,13 @@ class ExcelCsv(Tool):
                 if not got:
                     continue
                 header, table = got
-                name = f"{f.stem}_{s[0]}.csv" if many else f"{f.stem}.csv"
-                write_csv(job, name, header, table, opts["encoding"])
+                name = f"{f.stem}_{s[0]}{ext}" if many else f"{f.stem}{ext}"
+                write_csv(job, name, header, table, opts["encoding"], "\t" if tab else ",", quote=opts["quote"])
                 warn_formula(job, name, table)
                 if job.preview is None:
                     job.preview = preview(header, table)
                 made += 1
         if not made:
             raise UserError("CSVにできる表がありませんでした。" + (job.warnings[0] if job.warnings else ""))
-        job.summary = f"{len(files)}ファイルから{made}個のCSVを作りました。"
+        job.summary = f"{len(files)}ファイルから{made}個の{'TSV' if tab else 'CSV'}を作りました。"
         job.progress(len(files), len(files))

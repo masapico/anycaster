@@ -42,6 +42,7 @@ class Tool:
     fields = ()            # 画面に出す指定項目
     queue = "light"        # 重い処理は "heavy"(1件ずつ順番に処理)
     hidden = False         # 画面の部品が裏で使うもの。変換の一覧と「あなたの変換」に出さない
+    trial = None           # 変換する前に1件だけ試せる条件。{"指定の名前": [値, ...]} の全部に合うとき。{} はいつでも
     def available(self):   # 使えないときは理由の文字列を返す
         return None
     def run(self, ctx, files, opts):
@@ -97,9 +98,11 @@ def log_error(where, e):
 
 
 class Job:
-    def __init__(self, tool, opts, owner):
+    def __init__(self, tool, opts, owner, trial=False):
         self.id = secrets.token_urlsafe(18)     # 推測できない番号。知っている人だけが受け取れる
         self.tool, self.opts, self.owner = tool, opts, owner
+        self.trial = trial                      # 変換する前の確認。「あなたの変換」に出さない
+        self.queue = "quick" if trial else tool.queue
         self.seq = next(_seq)
         self.dir = RUN / self.id
         self.inp, self.outdir = self.dir / "in", self.dir / "out"
@@ -113,6 +116,7 @@ class Job:
         self.lost = None                        # 変換先の文字コードにない文字。lose() で足す
         self.shown = None                       # プレビューを、結果と同じ「失われた後」の文字にする関数
         self.preview = None
+        self.raw = None                         # 書き出したCSVの冒頭を、文字のままで
         self.summary = ""
         self.files = []
         self.input_count = 0
@@ -149,17 +153,18 @@ class Job:
         ahead = 0
         if self.state == "waiting":
             ahead = sum(1 for j in list(JOBS.values()) if j.state in ("waiting", "running")
-                        and j.tool.queue == self.tool.queue and j.seq < self.seq)
+                        and j.queue == self.queue and j.seq < self.seq)
         return dict(id=self.id, tool=self.tool.id, tool_name=self.tool.name, title=self.title,
                     state=self.state, ahead=ahead, done=self.done, total=self.total, label=self.label,
-                    warnings=self.warnings, error=self.error, lost=self.lost, preview=self.preview, summary=self.summary,
+                    warnings=self.warnings, error=self.error, lost=self.lost, preview=self.preview, raw=self.raw, summary=self.summary,
                     files=[dict(name=f.name, size=f.stat().st_size) for f in self.files if f.exists()],
                     finished=self.finished,
                     expires=(self.finished + config.KEEP_MINUTES * 60) if self.finished else None)
 
 
 JOBS = {}
-_pools = {"light": ThreadPoolExecutor(2, "light"), "heavy": ThreadPoolExecutor(1, "heavy")}
+_pools = {"light": ThreadPoolExecutor(2, "light"), "heavy": ThreadPoolExecutor(1, "heavy"),
+          "quick": ThreadPoolExecutor(2, "quick")}      # 変換する前の確認。長い変換の後ろで待たせない
 
 
 def expand_inputs(job):
@@ -225,9 +230,9 @@ def _run(job):
             p, f = job.preview, job.shown
             job.preview = {**p, "text": f(p["text"])} if p["kind"] == "text" else {**p, "header": [f(v) for v in p["header"]], "rows": [[f(v) for v in r] for r in p["rows"]]}
         job.files = sorted(p for p in job.outdir.iterdir() if p.is_file())
-        if not job.files:
+        if not job.files and not (job.tool.hidden and job.preview):
             raise UserError("出力できる内容がありませんでした。" + (" " + job.warnings[0] if job.warnings else ""))
-        if len(job.files) > 1 and not job.tool.hidden:      # 複数あるときのまとめ取り用
+        if len(job.files) > 1 and not job.tool.hidden and not job.trial:      # 複数あるときのまとめ取り用
             with zipfile.ZipFile(job.dir / "all.zip", "w", zipfile.ZIP_DEFLATED) as z:
                 for f in job.files:
                     z.write(f, f.name)
@@ -259,25 +264,25 @@ def _finish(job, state):
 
 
 def mine(owner):
-    return [j.public() for j in sorted(JOBS.values(), key=lambda j: -j.seq) if j.owner == owner and not j.tool.hidden]
+    return [j.public() for j in sorted(JOBS.values(), key=lambda j: -j.seq) if j.owner == owner and not j.tool.hidden and not j.trial]
 
 
 def load_status():
     """全員に見せてよい混み具合。件数だけを数え、誰の何かは含めない。"""
     jobs = list(JOBS.values())
-    return [dict(name=n, running=sum(j.state == "running" and j.tool.queue == q for j in jobs),
-                 waiting=sum(j.state == "waiting" and j.tool.queue == q for j in jobs)) for q, n in QUEUES.items()]
+    return [dict(name=n, running=sum(j.state == "running" and j.queue == q for j in jobs),
+                 waiting=sum(j.state == "waiting" and j.queue == q for j in jobs)) for q, n in QUEUES.items()]
 
 
 def received(job):
     """受け取り済みの結果を、ファイルもプレビューも消す。"""
-    job.files, job.preview, job.lost, job.warnings, job.state = [], None, None, [], "received"
+    job.files, job.preview, job.raw, job.lost, job.warnings, job.state = [], None, None, None, [], "received"
     shutil.rmtree(job.dir, ignore_errors=True)
 
 
 def submit(job):
     JOBS[job.id] = job
-    _pools[job.tool.queue].submit(_run, job)
+    _pools[job.queue].submit(_run, job)
 
 
 def delete(job):
