@@ -1,0 +1,170 @@
+"""python tests/test_all.py で実行。サーバーを起動せずに全機能をHTTP経由と同じ経路で試験する。"""
+import csv, datetime as dt, io, json, os, sys, tempfile, time, zipfile
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+WORK = Path(tempfile.mkdtemp())
+os.environ["ANYCASTER_WORK"] = str(WORK)
+import openpyxl
+from fastapi.testclient import TestClient
+from app.main import app
+from app import config, core
+import contextlib, shutil, threading
+log = io.StringIO()
+
+N = 0
+def ok(cond, what):
+    global N
+    if not cond:
+        raise SystemExit("NG: " + what)
+    N += 1
+    print("ok", what)
+
+def run(c, tool, files, **opts):
+    r = c.post("/api/jobs", data=dict(tool=tool, options=json.dumps(opts)), files=[("files", f) for f in files])
+    if r.status_code != 202:
+        return r.json(), {}
+    j = r.json()
+    while j["state"] in ("waiting", "running"):
+        time.sleep(.05)
+        j = c.get("/api/jobs/" + j["id"]).json()
+    out = {f["name"]: c.get(f"/api/jobs/{j['id']}/files/{i}").content for i, f in enumerate(j["files"])}
+    return j, out
+
+rows = lambda b, e="utf-8-sig": list(csv.reader(io.StringIO(b.decode(e))))
+def sheet(b, n=0): return [[x for x in r] for r in openpyxl.load_workbook(io.BytesIO(b)).worksheets[n].iter_rows(values_only=True)]
+
+with contextlib.redirect_stderr(log), TestClient(app) as c:
+    # ---- XML ----
+    order = lambda n, items, extra="": f'<?xml version="1.0" encoding="Shift_JIS"?><注文 番号="{n:05}"><顧客><氏名>髙橋㈱①</氏名></顧客>{extra}<明細一覧>{items}</明細一覧></注文>'.encode("cp932")
+    it = lambda code, q, more="": f"<明細><品番>{code}</品番><数量>{q}</数量>{more}</明細>"
+    xs = [("a.xml", order(1, it("0012", 3) + it("0013", 5, "<備考>至急</備考>"))), ("b.xml", order(2, it("=1+1", 1))), ("bad.xml", b"<a><b></a>")]
+    j, o = run(c, "xml", xs, format="both")
+    t = sheet(o["XML一覧.xlsx"])
+    ok(t[0] == ["元ファイル", "注文@番号" if "注文@番号" in t[0] else "@番号", "氏名", "品番", "数量", "備考"], f"XML 見出し {t[0]}")
+    ok([r[3] for r in t[1:]] == ["0012", "0013", "=1+1"], "XML 明細が行になり先頭0と=が残る")
+    ok(t[1][2] == "髙橋㈱①" and t[1][1] == "00001", "XML Shift_JIS拡張文字と親の番号")
+    ok(any("bad.xml" in w for w in j["warnings"]) and sheet(o["XML一覧.xlsx"], 1)[1][0] == "bad.xml", "XML 壊れたファイルを報告")
+    cell = openpyxl.load_workbook(io.BytesIO(o["XML一覧.xlsx"])).worksheets[0]["D4"]
+    ok(cell.data_type == "s", "XML =始まりが式にならない")
+    j, o = run(c, "xml", [("t.xml", "<r><p><名>甲</名><電話>1</電話></p><p><名>乙</名><電話>2</電話><電話>3</電話></p></r>".encode())], format="csv", source=False)
+    ok(rows(o["XML一覧.csv"]) == [["名", "電話[1]", "電話[2]"], ["甲", "1", ""], ["乙", "2", "3"]], "XML くり返し項目の列がずれない")
+    j, o = run(c, "xml", [("t.xml", "<r><p><名>乙</名><電話>2</電話><電話>3</電話></p></r>".encode())], format="csv", source=False, record="*", repeat="join")
+    ok(rows(o["XML一覧.csv"])[1] == ["乙", "2\n3"], "XML 1ファイル1行・まとめる")
+    j, _ = run(c, "xml", xs[:1], record="ない"); ok(j["state"] == "error" and "明細" in j["error"], "XML 要素名の間違いに候補を出す")
+    bomb = b'<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]><a><b>&x;</b></a>'
+    j, o = run(c, "xml", [("x.xml", bomb)], format="csv"); ok(b"root:" not in b"".join(o.values()), "XML 外部実体を読まない")
+    many = [(f"{i:05}.xml", order(i, it(str(i), 1) * 2)) for i in range(3000)]
+    s = time.time(); j, o = run(c, "xml", many); sec = time.time() - s
+    ok(len(sheet(o["XML一覧.xlsx"])) == 6001, f"XML 3000ファイル {sec:.1f}秒")
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w") as q: q.writestr("../../evil.xml", "<a><b>1</b></a>"); q.writestr("memo.doc", "x")
+    j, o = run(c, "xml", [("z.zip", z.getvalue())], format="csv"); ok(j["state"] == "done" and "memo.doc" in j["warnings"][0], "ZIP 危険なパスを無害化し対象外を報告")
+    # ---- 文字コード ----
+    src = "品名,数量\r\n髙島～テスト①,1\r\n"
+    for e in ("cp932", "utf-8", "utf-8-sig", "utf-16"):
+        j, o = run(c, "encoding", [("a.csv", src.encode(e))], to="utf-8"); ok(o["a.csv"] == src.encode(), f"文字コード {e} 自動判定")
+    e = "これは日本語の文章です。検索と変換。"
+    for k in ("euc_jp", "iso2022_jp"):
+        j, o = run(c, "encoding", [("a.txt", e.encode(k))]); ok(o["a.txt"].decode() == e, f"文字コード {k} 自動判定")
+    j, o = run(c, "encoding", [("a.txt", "1\n〜−\n".encode())], to="cp932", newline="crlf"); ok(o["a.txt"] == "1\r\n～－\r\n".encode("cp932"), "波ダッシュを置換しCRLF化")
+    j, _ = run(c, "encoding", [("a.txt", "あ\n😀한".encode())], to="cp932"); ok(j["state"] == "error" and any("U+1F600" in w and "2行目" in w for w in j["warnings"]), "変換できない文字は止めて場所を報告")
+    j, o = run(c, "encoding", [("a.txt", "😀".encode())], to="cp932", missing="ref"); ok(o["a.txt"] == b"&#x1F600;", "参照の形で残す")
+    j, o = run(c, "encoding", [("a.xml", '<?xml version="1.0" encoding="Shift_JIS"?><a>表</a>'.encode("cp932"))]); ok(b'encoding="UTF-8"' in o["a.xml"], "XML宣言も更新")
+    j, _ = run(c, "encoding", [("a.dat", bytes(range(256)) * 9)]); ok(j["state"] == "error", "バイナリは変換しない")
+    # ---- Excel ----
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "実績"
+    ws["B2"] = "2026年度 部署別実績表"; ws.merge_cells("B2:H2")
+    ws["B4"], ws["C4"], ws["D4"], ws["F4"], ws["H4"] = "部署", "社員番号", "4月", "5月", "入社日"
+    for m in ("B4:B5", "C4:C5", "D4:E4", "F4:G4", "H4:H5"): ws.merge_cells(m)
+    for a, v in zip(("D5", "E5", "F5", "G5"), ("計画", "実績") * 2): ws[a] = v
+    data = [("営業部", 123, 10, 9.5, .1 + .2, 1e-7), (None, 45, 1, 2, 3, 4), ("総務部", 7, 5, 6, "1,000\n(税込)", None)]
+    for i, (a, *r) in enumerate(data):
+        ws.cell(6 + i, 2, a)
+        for k, v in enumerate(r): ws.cell(6 + i, 3 + k, v)
+        ws.cell(6 + i, 3).number_format = "00000"; ws.cell(6 + i, 8, dt.datetime(2020, 4, 1 + i))
+    ws.merge_cells("B6:B7"); ws["B10"] = "合計"; ws["D10"] = "=SUM(D6:D8)"
+    ws2 = wb.create_sheet("控え"); ws2.sheet_state = "hidden"; ws2.append(["a", "b"]); ws2.append([1, 2])
+    b = io.BytesIO(); wb.save(b)
+    j, o = run(c, "excel", [("実績.xlsx", b.getvalue())])
+    t = rows(o["実績_実績.csv"])
+    ok(t[0] == ["部署", "社員番号", "4月_計画", "4月_実績", "5月_計画", "5月_実績", "入社日"], f"Excel 2段見出し {t[0]}")
+    ok(t[1] == ["営業部", "00123", "10", "9.5", "0.3", "0.0000001", "2020-04-01"], f"Excel 値の整形 {t[1]}")
+    ok(t[2][0] == "営業部" and t[3][5 - 1] == "1,000 (税込)" and len(t) == 5, "Excel 結合の補完・改行除去・空行除去")
+    w = " ".join(j["warnings"]); ok(all(k in w for k in ("計算結果が保存されていない式が1", "見えないシート", "合計", "2026年度")), "Excel 未計算の式・非表示・合計・タイトルを報告")
+    j, o = run(c, "excel", [("実績.xlsx", b.getvalue())], hidden=False, header="4-5"); ok(list(o) == ["実績_実績.csv"] or list(o) == ["実績.csv"], "Excel 非表示を除く")
+    wide = openpyxl.Workbook(); ws = wide.active; ws["A1"] = "品目"; ws.merge_cells("A1:A2")
+    for m in range(12):
+        a = 2 + m * 3; ws.cell(1, a, f"{m + 1}月"); ws.merge_cells(start_row=1, end_row=1, start_column=a, end_column=a + 2)
+        for k, h in enumerate(("計画", "実績", "差異")): ws.cell(2, a + k, h); ws.cell(3, a + k, m * 3 + k)
+    ws["A3"] = "鋼材"; b2 = io.BytesIO(); wide.save(b2)
+    j, o = run(c, "excel", [("w.xlsx", b2.getvalue())]); ok(rows(o["w.csv"])[0][:4] == ["品目", "1月_計画", "1月_実績", "1月_差異"], "Excel 横に長い2段見出し")
+    j, _ = run(c, "excel", [("p.xlsx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"0" * 600)]); ok("保護" in j["error"], "Excel パスワード付きの案内")
+    # ---- 受付 ----
+    ok(run(c, "excel", [("a.txt", b"x")])[0]["state"] == "error", "対象外の形式")
+    ok(c.post("/api/jobs", data=dict(tool="xml", options='{"zzz":1}'), files=[("files", ("a.xml", b"<a/>"))]).status_code == 400, "知らない指定を拒否")
+    ok(c.get("/api/jobs/xxxx/download").status_code == 404, "知らない受付番号")
+    one = [("files", ("極秘の名前.xml", b"<a><b>1</b></a>"))]
+    ok(c.post("/api/jobs", data=dict(tool="xml"), files=one, headers={"origin": "http://evil.example"}).status_code == 403, "他サイトからの送信を拒否")
+    # ---- ブラウザごとの分離 ----
+    other = TestClient(app); other.get("/api/state")
+    ok("httponly" in TestClient(app).get("/api/state").headers["set-cookie"].lower(), "見分け札はスクリプトから読めない")
+    j, _ = run(c, "xml", [("極秘の名前.xml", b"<a><b>1</b></a>")])
+    u = "/api/jobs/" + j["id"]
+    ok(j["id"] in [x["id"] for x in c.get("/api/state").json()["mine"]], "自分の受付は見える")
+    ok(other.get("/api/state").json()["mine"] == [] and "極秘" not in other.get("/api/state").text, "ほかのブラウザには一覧に出ない")
+    ok([r.status_code for r in (other.get(u), other.get(u + "/download"), other.get(u + "/files/0"), other.post(u + "/received"), other.delete(u), TestClient(app).get(u))] == [404] * 6, "番号を知っていても見る・受け取る・消すができない")
+    ok(c.get(u + "/download").status_code == 200, "本人は受け取れる")
+    # ---- 混み具合 ----
+    gate, started = threading.Event(), threading.Event()
+    class Slow(core.Tool):
+        id, name, accept, queue = "slow", "試験", (".txt",), "heavy"
+        def run(self, ctx, files, opts):
+            started.set(); gate.wait(20); ctx.progress(1, 1); ctx.out("a.txt").write_text("x"); ctx.summary = "ok"
+    core.TOOLS["slow"] = Slow()
+    mk = lambda who: who.post("/api/jobs", data=dict(tool="slow"), files=[("files", ("秘密.txt", b"x"))]).json()
+    j1, j2, j3 = mk(other), mk(other), mk(c); started.wait(5)
+    st = c.get("/api/state").json()
+    ok(st["queue"][0] == dict(name="文字の読み取り", running=1, waiting=2), f"全体の件数が見える {st['queue'][0]}")
+    ok([x for x in st["mine"] if x["id"] == j3["id"]][0]["ahead"] == 2 and "秘密" not in json.dumps(st["queue"], ensure_ascii=False), "自分の前の件数だけ分かる")
+    ok(other.delete("/api/jobs/" + j2["id"]).status_code == 204 and c.get("/api/state").json()["queue"][0]["waiting"] == 1, "取り消すと待ちが減る")
+    other.delete("/api/jobs/" + j1["id"]); gate.set()
+    while c.get("/api/jobs/" + j3["id"]).json()["state"] != "done": time.sleep(.05)
+    core.sweep(); ok(not (core.RUN / j1["id"]).exists() and not (core.RUN / j2["id"]).exists(), "処理中に取り消した分も消える")
+    # ---- 破棄 ----
+    ok(not (core.RUN / j["id"] / "in").exists(), "預けたファイルは変換後すぐ消える")
+    ok(c.post(u + "/received").json()["state"] == "received" and not (core.RUN / j["id"]).exists() and c.get(u + "/download").status_code == 409, "受け取ると結果も消える")
+    j, _ = run(c, "xml", [("極秘の名前.xml", b"<a><b>1</b></a>")]); core.JOBS[j["id"]].finished -= config.KEEP_MINUTES * 60 + 1
+    core.sweep(); ok(not (core.RUN / j["id"]).exists() and c.get("/api/jobs/" + j["id"]).status_code == 404, "受け取らなくても期限で消える")
+    run(c, "excel", [("極秘の名前.xlsx", b"broken")]); ok("BadZipFile" in log.getvalue() and "極秘" not in log.getvalue(), "ログにファイル名が残らない")
+    for x in c.get("/api/state").json()["mine"]: c.delete("/api/jobs/" + x["id"])
+    core.sweep(); ok([p for p in core.RUN.rglob("*") if p.is_file()] == [], "全部消すと一時フォルダに何も残らない")
+    # ---- OCR ----
+    if c.get("/api/tools").json()["tools"][0]["unavailable"]:
+        raise SystemExit('NG: NDLOCR-Liteがありません')
+    else:
+        from PIL import Image, ImageDraw, ImageFont
+        import glob
+        fonts = [f for p in ("C:/Windows/Fonts/BIZ-UDMinchoM.ttc", "C:/Windows/Fonts/yumin.ttf", "C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/meiryo.ttc", "C:/Windows/Fonts/msgothic.ttc", "/usr/share/fonts/**/NotoSerifCJK-Regular.ttc", "/System/Library/Fonts/ヒラギノ明朝*") for f in glob.glob(p, recursive=True)]
+        F = ImageFont.truetype(fonts[0], 36)
+        im = Image.new("RGB", (1654, 2339), "white"); d = ImageDraw.Draw(im)
+        d.text((180, 180), "資材購入の内訳を次のとおり報告します。", font=F, fill=20)
+        tb = [["品名", "数量", "金額"], ["鋼板", "12", "48,000円"], ["ボルト", "300", "9,000円"], ["塗料", "5", "21,500円"]]
+        for y in range(5): d.line((180, 320 + y * 90, 1380, 320 + y * 90), fill=0, width=3)
+        for x in range(4): d.line((180 + x * 400, 320, 180 + x * 400, 680), fill=0, width=3)
+        for y, r in enumerate(tb):
+            for x, v in enumerate(r): d.text((210 + x * 400, 342 + y * 90), v, font=F, fill=20)
+        d.text((180, 800), "納入は十二月二十六日に完了しました。", font=F, fill=20)
+        b = io.BytesIO(); im.save(b, "PNG"); pdf = io.BytesIO(); im.save(pdf, "PDF", resolution=200, save_all=True, append_images=[im])
+        s = time.time(); j, o = run(c, "ocr", [("内訳.png", b.getvalue()), ("控え.pdf", pdf.getvalue()), ("壊れ.pdf", b"%PDF-1.4 zzz")], formats=["txt", "pdf", "xlsx", "csv", "md", "json", "xml"])
+        print(f"   3ページ {time.time() - s:.1f}秒", j["summary"], j["warnings"], j["error"])
+        ok(j["state"] == "done" and "購入の内訳" in o["内訳.txt"].decode("utf-8-sig"), "OCR 本文")
+        got = rows(o["内訳_p1_表1.csv"]); print("   表:", got)
+        import difflib      # 書体で1文字ほど変わることがあるので、中身は9割の一致で見る
+        ok([len(r) for r in got] == [3] * 4 and difflib.SequenceMatcher(None, str(got), str(tb)).ratio() > .9, "OCR 表の構造と中身")
+        import pypdfium2
+        for n, pg in (("内訳_検索可.pdf", 1), ("控え_検索可.pdf", 2)):
+            doc = pypdfium2.PdfDocument(o[n]); ok(len(doc) == pg and "購入" in doc[pg - 1].get_textpage().get_text_range(), f"OCR {n} が検索できる")
+        ok(len(json.loads(o["控え.json"])["pages"]) == 2 and any("壊れ.pdf" in w for w in j["warnings"]), "OCR JSONと壊れたPDFの報告")
+ok(not list(WORK.iterdir()), "止めると一時フォルダごと消える")
+shutil.rmtree(WORK, ignore_errors=True)
+print(f"全{N}項目 合格")
