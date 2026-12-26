@@ -369,6 +369,8 @@ def to_md(items):
     for kind, *v in items:
         if kind == "slide":
             s = f"# スライド {v[0]}"
+        elif kind == "page":
+            s = f"<!-- {v[0]}ページ -->"
         elif kind == "head":
             s = "#" * min(v[0], 6) + " " + v[1].replace("\n", " ")
         elif kind == "list":

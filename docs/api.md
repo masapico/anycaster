@@ -35,6 +35,13 @@ curl -b c.txt -X DELETE http://サーバー名:8000/api/jobs/受付番号
 | `formats` | 受け取る形式(xlsx と csv は表だけ) | 配列。**`txt`**、`md`、`xlsx`、`csv` |
 | `notes` | PowerPointの発表者ノートも含める | **true** / false |
 
+### `pdfmd` PDFをMarkdownにする
+
+| 指定 | 内容 | 値(太字が既定) |
+|---|---|---|
+| `trim` | くり返すヘッダー、フッター、ページ番号を除く | **true** / false |
+| `marks` | 元のページ番号を `<!-- 3ページ -->` の形で残す | **true** / false |
+
 ### `excel` ExcelをきれいなCSVにする
 
 | 指定 | 内容 | 値(太字が既定) |

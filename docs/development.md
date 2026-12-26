@@ -8,7 +8,7 @@
 | `app/main.py` | HTTPの受け口 |
 | `app/core.py` | 受付の管理、待ち行列、ZIPの展開、後片づけ、変換を登録する仕組み |
 | `app/textio.py` | 文字コードの判定と変換、CSVの読み書き、Excelの書き出し |
-| `app/pdf.py` | PDFと画像の読み取り、画像からのPDF作成 |
+| `app/pdf.py` | PDFと画像の読み取り、文字の位置と罫線の取り出し、画像からのPDF作成 |
 | `app/tools/` | 変換。1ファイルに1つ |
 | `app/static/` | 画面。`form.js` が頼む側、`slips.js` が受け取る側。ビルドは不要 |
 | `setup.bat`、`setup.sh`、`setup.py` | 実行環境の組み立て |
@@ -53,7 +53,7 @@ class Upper(Tool):
 - `field(..., when={"to": ["csv"]})`: ほかの指定がその値のときだけ画面に出します。`advanced=True` は「詳しい設定」にたたみます。どちらも画面だけの働きなので、`run` には常に全部の指定が届きます。
 - `files` は、利用者が並べた順に届きます。
 - 利用者に見せるエラーは `UserError`、続けられる問題は `job.warn()` で知らせます。それ以外の例外は「想定外のエラー」になり、ログには場所と種類だけが残ります。ファイル名や中身をログに書かないでください。
-- **PDFium(pypdfium2)は同時に呼ぶと壊れます。** `app/pdf.py` の `pages()` と `texts()` を使ってください。直接呼ぶなら、開いてから閉じるまで `PDFIUM` のロックの中で行います。
+- **PDFium(pypdfium2)は同時に呼ぶと壊れます。** `app/pdf.py` の `pages()`、`texts()`、`layout()`(文字の位置と罫線)を使ってください。直接呼ぶなら、開いてから閉じるまで `PDFIUM` のロックの中で行います。
 
 ## ライブラリの版
 

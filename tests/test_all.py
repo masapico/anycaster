@@ -1,5 +1,5 @@
 """python tests/test_all.py で実行。サーバーを起動せずに全機能をHTTP経由と同じ経路で試験する。
-後ろに main、new(表データ、PDF、表記、Office)、ocr のどれかを付けると、その部分だけを試験する。"""
+後ろに main、new(表データ、PDF、Markdown、表記、Office)、ocr のどれかを付けると、その部分だけを試験する。"""
 import csv, datetime as dt, io, json, os, sys, tempfile, time, zipfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -204,6 +204,42 @@ def test_new(c):
     from pypdf import PdfReader, PdfWriter
     w = PdfWriter(clone_from=PdfReader(io.BytesIO(B))); w.encrypt("x"); e = io.BytesIO(); w.write(e)
     ok(all("パスワード" in run(c, "pdf", [("e.pdf", e.getvalue())], action=a)[0]["error"] for a in ("merge", "text")), "PDF パスワード付きの案内")
+    # ---- PDFのMarkdown化 ----
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    pdfmetrics.registerFont(UnicodeCIDFont("HeiseiMin-W3"))
+    def draw(*sheets):
+        b = io.BytesIO(); cv = canvas.Canvas(b, pagesize=(420, 600))
+        for sheet_ in sheets:
+            for x, y, s, *z in sheet_:
+                if s is None: cv.line(x, y, *z)
+                elif s == "回す": cv.translate(420, 0); cv.rotate(90)
+                elif s == "拡大": cv.saveState(); cv.translate(x, y); cv.scale(20, 20); cv.setFont("HeiseiMin-W3", 1); cv.drawString(0, 0, z[0]); cv.restoreState()
+                else: cv.setFont("HeiseiMin-W3", z[0] if z else 10); cv.drawString(x, y, s)
+            cv.showPage()
+        cv.save(); return b.getvalue()
+    md = lambda o: o["a.md"].decode()
+    L = "この行は右の端まで文字が続いているので次の行へとつながりますよ"
+    grid_ = [(50, y, None, 350, y) for y in (380, 360, 340, 320)] + [(x, 320, None, x, 380) for x in (50, 150, 350)]
+    cells = [(55 + 100 * k, 366 - 20 * i, v) for i, r in enumerate([("品名", "数量"), ("鋼板", "12"), ("塗料", "5|6")]) for k, v in enumerate(r)]
+    edge = lambda n: [(50, 580, "社内資料"), (205, 20, f"- {n} -")]
+    two = [(x, 480 - 16 * i - d, (s * 5)[:15] if i < 5 else s + "終わり。") for x, d, s in ((50, 0, "左の段"), (230, 4, "右の段")) for i in range(6)]
+    P1 = edge(1) + [(50, 540, "資材の報告", 20), (50, 510, "1 目的", 14), (60, 490, L), (50, 474, "二行目です。"), (60, 458, "次の段落 a*b <tag>"),
+                    (50, 440, "・りんご"), (62, 424, "・青いもの"), (50, 408, "・みかん"), (50, 290, "表の後の文です。"), (50, 60, L)] + grid_ + cells
+    doc = draw(P1, edge(2) + [(50, 540, "ページの続きです。"), (50, 510, "2 方法", 14)] + two, edge(3) + [(50 + 120 * k, 500 - 16 * i, f"{v}{i}") for i in range(4) for k, v in enumerate(("項目", "金額", "備考"))])
+    j, o = run(c, "pdfmd", [("a.pdf", doc)]); m = md(o)
+    ok(m.startswith(f"<!-- 1ページ -->\n\n# 資材の報告\n\n## 1 目的\n\n{L}二行目です。\n\n次の段落 a\\*b \\<tag>\n\n- りんご\n  - 青いもの\n- みかん\n\n| 品名 | 数量 |\n| --- | --- |\n| 鋼板 | 12 |\n| 塗料 | 5\\|6 |\n\n表の後の文です。"), f"Markdown 見出し、段落、箇条書き、表、記号 {m[:400]}")
+    ok(L + "ページの続きです。\n\n<!-- 2ページ -->\n\n## 2 方法" in m, "Markdown ページをまたぐ段落をつなぐ")
+    ok("左の段終わり。\n\n右の段" in m and "\t右の段" not in m, "Markdown 2段組みを段ごとに読む")
+    ok("社内資料" not in m and "- 2 -" not in m and any("社内資料" in w and "ページ番号" in w for w in j["warnings"]), "Markdown ヘッダーとページ番号を除いて知らせる")
+    ok("項目0\t金額0\t備考0" in m and any("罫線のない表" in w for w in j["warnings"]), "Markdown 罫線のない表は知らせる")
+    j, o = run(c, "pdfmd", [("a.pdf", doc)], trim=False, marks=False); ok("社内資料" in md(o) and "<!--" not in md(o) and "\t右の段" not in md(o), "Markdown 除かない、ページの印なし")
+    turned = [(0, 0, "回す"), (50, 380, "拡大", "大きな題"), (50, 340, "回したページの本文です。")]
+    j, o = run(c, "pdfmd", [("a.pdf", draw(turned, []))]); ok(md(o) == "<!-- 1ページ -->\n\n# 大きな題\n\n回したページの本文です。\n\n<!-- 2ページ -->\n" and any("(2ページ)" in w for w in j["warnings"]), f"Markdown 横倒しのページ、行列で決めた大きさ、文字のないページ {md(o)!r}")
+    stat = [(50, y, None, 350, y) for y in (380, 360, 300)] + [(x, 300, None, x, 380) for x in (50, 150, 250, 350)] + [(55 + 100 * k, y, v) for y, r in ((366, ("費目", "金額", "割合")), (346, ("食料", "100", "1.5")), (328, ("住居", "200", "2.5")), (310, ("教育", "300", "3.5"))) for k, v in enumerate(r)]
+    j, o = run(c, "pdfmd", [("a.pdf", draw(stat))]); ok("| 食料 | 100 | 1.5 |\n| 住居 | 200 | 2.5 |\n| 教育 | 300 | 3.5 |" in md(o), "Markdown 横の罫線を省いた表も行に分ける")
+    j, _ = run(c, "pdfmd", [("s.pdf", blank.getvalue())]); ok(j["state"] == "error" and "文字読み取り" in j["error"], "Markdown 文字がなければOCRを案内")
+    j, o = run(c, "pdfmd", [("e.pdf", e.getvalue()), ("a.pdf", B)]); ok(list(o) == ["a.md"] and "パスワード" in j["warnings"][0], "Markdown 開けないものは知らせて続ける")
     ok(pick("2-3", 5, "") == [1, 2] and pick("", 2, "") == [0, 1], "PDF ページ指定")
     from concurrent.futures import ThreadPoolExecutor
     from app.pdf import pages
